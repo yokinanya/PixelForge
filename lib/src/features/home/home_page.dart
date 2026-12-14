@@ -6,11 +6,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pixelforge/src/app_brand.dart';
+import 'package:pixelforge/src/application/pattern_watermark_provider.dart';
 import 'package:pixelforge/src/application/redaction_provider.dart';
 import 'package:pixelforge/src/application/share_controller.dart';
 import 'package:pixelforge/src/application/share_provider.dart';
 import 'package:pixelforge/src/application/watermark_provider.dart';
 import 'package:pixelforge/src/features/editor/editor_page.dart';
+import 'package:pixelforge/src/features/pattern_watermark/pattern_watermark_page.dart';
 import 'package:pixelforge/src/features/redaction/redaction_page.dart';
 import 'package:pixelforge/src/features/settings/settings_page.dart';
 import 'package:pixelforge/src/features/watermark/watermark_page.dart';
@@ -26,7 +28,7 @@ class HomePage extends ConsumerStatefulWidget {
   ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-enum _SharedAction { redaction, stitch, watermark }
+enum _SharedAction { redaction, stitch, watermark, patternWatermark }
 
 class _HomePageState extends ConsumerState<HomePage> {
   var _showingSharedChooser = false;
@@ -65,7 +67,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 : 2;
             return GridView.builder(
               padding: const EdgeInsets.all(16),
-              itemCount: 3,
+              itemCount: 4,
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: columns,
                 crossAxisSpacing: _gridSpacing,
@@ -92,7 +94,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                     MaterialPageRoute(builder: (_) => const EditorPage()),
                   ),
                 ),
-                _ => _FeatureCard(
+                2 => _FeatureCard(
                   key: const Key('home-tool-watermark'),
                   icon: Icons.badge_outlined,
                   title: '隐私保护水印',
@@ -100,6 +102,18 @@ class _HomePageState extends ConsumerState<HomePage> {
                   onTap: () => Navigator.push<void>(
                     context,
                     MaterialPageRoute(builder: (_) => const WatermarkPage()),
+                  ),
+                ),
+                _ => _FeatureCard(
+                  key: const Key('home-tool-pattern-watermark'),
+                  icon: Icons.auto_awesome_outlined,
+                  title: '图案水印',
+                  enabled: Platform.isAndroid,
+                  onTap: () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const PatternWatermarkPage(),
+                    ),
                   ),
                 ),
               },
@@ -150,6 +164,8 @@ class _HomePageState extends ConsumerState<HomePage> {
           );
         case _SharedAction.watermark:
           await _openWatermark(paths);
+        case _SharedAction.patternWatermark:
+          await _openPatternWatermark(paths);
       }
     } catch (error) {
       if (mounted) {
@@ -205,6 +221,13 @@ class _HomePageState extends ConsumerState<HomePage> {
                 title: const Text('隐私保护水印'),
                 onTap: () => Navigator.pop(context, _SharedAction.watermark),
               ),
+            if (Platform.isAndroid)
+              ListTile(
+                leading: const Icon(Icons.auto_awesome_outlined),
+                title: const Text('图案水印'),
+                onTap: () =>
+                    Navigator.pop(context, _SharedAction.patternWatermark),
+              ),
             ListTile(
               leading: const Icon(Icons.auto_awesome_motion_outlined),
               title: const Text('长截图拼接'),
@@ -230,6 +253,19 @@ class _HomePageState extends ConsumerState<HomePage> {
     await Navigator.push<void>(
       context,
       MaterialPageRoute(builder: (_) => const WatermarkPage()),
+    );
+  }
+
+  Future<void> _openPatternWatermark(List<String> paths) async {
+    final controller = ref.read(patternWatermarkProvider);
+    await controller.importImages(paths);
+    if (controller.jobs.isEmpty) {
+      throw StateError(controller.error ?? '无法导入图片');
+    }
+    if (!mounted) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => const PatternWatermarkPage()),
     );
   }
 }

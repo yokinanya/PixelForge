@@ -8,6 +8,7 @@ import 'package:pixelforge/src/application/redaction_models.dart';
 import 'package:pixelforge/src/domain/models.dart';
 import 'package:pixelforge/src/infrastructure/redaction/redaction_detector.dart';
 import 'package:pixelforge/src/infrastructure/storage/redaction_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 part 'redaction_controller_adaptive_preview.dart';
 part 'redaction_controller_export.dart';
@@ -18,12 +19,26 @@ class RedactionController extends ChangeNotifier {
     required this.detector,
     required this.engine,
     SensitiveTextClassifier? classifier,
-  }) : _classifier = classifier ?? SensitiveTextClassifier();
+    SharedPreferences? preferences,
+  }) : _classifier = classifier ?? SensitiveTextClassifier(),
+       _preferences = preferences {
+    _preferredSettings = _loadPreferredSettings(preferences);
+    _maskSettings = _preferredSettings;
+  }
+
+  static const _prefStyleKey = 'redaction_mask_style';
+  static const _prefColorModeKey = 'redaction_mask_color_mode';
+  static const _prefColorKey = 'redaction_mask_color';
+  static const _prefPaddingKey = 'redaction_mask_padding';
+  static const _prefBlurKey = 'redaction_mask_blur_strength';
+  static const _prefPixelSizeKey = 'redaction_mask_pixel_size';
 
   final RedactionStore store;
   final RedactionDetector detector;
   final RedactionEngine engine;
   final SensitiveTextClassifier _classifier;
+  final SharedPreferences? _preferences;
+  late MaskStyleSettings _preferredSettings;
 
   void _notifyStateChanged() => notifyListeners();
 
@@ -64,6 +79,7 @@ class RedactionController extends ChangeNotifier {
   int get maskColor => _maskSettings.color;
   double get maskPadding => _maskSettings.padding;
   double get maskBlurStrength => _maskSettings.blurStrength;
+  int get maskPixelSize => _maskSettings.pixelSize;
   bool get analyzing => _analyzing;
   bool get exporting => _exporting;
   bool get canUndo => _historyIndex > 0;
@@ -98,7 +114,7 @@ class RedactionController extends ChangeNotifier {
       _candidates = const [];
       _masks = const [];
       _invalidateAdaptivePreviewColors();
-      _maskSettings = MaskStyleSettings.defaultSettings;
+      _maskSettings = _preferredSettings;
       _stage = RedactionStage.previewing;
       _resetHistory();
       notifyListeners();
@@ -162,8 +178,61 @@ class RedactionController extends ChangeNotifier {
     _candidates = updated;
     if (_stage == RedactionStage.editing) _syncMaskForCandidate(next);
     _recordHistory();
+    _persistPreferredSettings(_maskSettings);
     _refreshAdaptivePreviewColors();
     notifyListeners();
+  }
+
+  void setCandidatesSelected(Map<String, bool> changes) {
+    _ensureEditable();
+    if (changes.isEmpty) return;
+    var changed = false;
+    final updated = List<DetectionCandidate>.of(_candidates);
+    for (var i = 0; i < updated.length; i++) {
+      final candidate = updated[i];
+      final target = changes[candidate.id];
+      if (target == null || target == candidate.selected) continue;
+      final next = candidate.copyWith(selected: target);
+      updated[i] = next;
+      changed = true;
+    }
+    if (!changed) return;
+    _candidates = updated;
+    if (_stage == RedactionStage.editing) {
+      for (final candidate in updated) {
+        if (changes.containsKey(candidate.id)) {
+          _syncMaskForCandidate(candidate);
+        }
+      }
+    }
+    _recordHistory();
+    _persistPreferredSettings(_maskSettings);
+    _refreshAdaptivePreviewColors();
+    notifyListeners();
+  }
+
+  void toggleTextGroup(String groupId) {
+    _ensureEditable();
+    final group = _candidates
+        .where(
+          (candidate) =>
+              candidate.kind == DetectionKind.textLine &&
+              candidate.groupId == groupId,
+        )
+        .toList();
+    if (group.isEmpty) return;
+    final selectAll = group.any((candidate) => !candidate.selected);
+    setCandidatesSelected({
+      for (final candidate in group) candidate.id: selectAll,
+    });
+  }
+
+  void setKindSelected(DetectionKind kind, bool selected) {
+    _ensureEditable();
+    final targets = _candidates.where((candidate) => candidate.kind == kind);
+    setCandidatesSelected({
+      for (final candidate in targets) candidate.id: selected,
+    });
   }
 
   void addManualRect(PixelRect rect) {
@@ -183,9 +252,11 @@ class RedactionController extends ChangeNotifier {
         colorMode: _maskSettings.colorMode,
         color: _maskSettings.color,
         blurStrength: _maskSettings.blurStrength,
+        pixelSize: _maskSettings.pixelSize,
       ),
     ];
     _recordHistory();
+    _persistPreferredSettings(_maskSettings);
     _refreshAdaptivePreviewColors();
     notifyListeners();
   }
@@ -198,6 +269,7 @@ class RedactionController extends ChangeNotifier {
     final candidateId = id.startsWith('mask_') ? id.substring(5) : null;
     if (candidateId != null) _setCandidateSelection(candidateId, false);
     _recordHistory();
+    _persistPreferredSettings(_maskSettings);
     _refreshAdaptivePreviewColors();
     notifyListeners();
   }
@@ -230,7 +302,7 @@ class RedactionController extends ChangeNotifier {
     _maskSettings.copyWith(colorMode: MaskColorMode.fixed, color: color),
   );
 
-  void setMaskBlurStrength(double strength) {
+  void setMaskBlurStrength(double strength, {bool commit = true}) {
     if (!strength.isFinite ||
         strength < minMaskBlurStrength ||
         strength > maxMaskBlurStrength) {
@@ -240,11 +312,47 @@ class RedactionController extends ChangeNotifier {
         '模糊程度必须在 $minMaskBlurStrength 到 $maxMaskBlurStrength 之间',
       );
     }
-    _updateMaskSettings(_maskSettings.copyWith(blurStrength: strength));
+    _updateMaskSettings(
+      _maskSettings.copyWith(blurStrength: strength),
+      commit: commit,
+    );
   }
 
-  void setMaskPadding(double padding) =>
-      _updateMaskSettings(_maskSettings.copyWith(padding: padding));
+  void setMaskPixelSize(int size, {bool commit = true}) {
+    if (size < minMaskPixelSize || size > maxMaskPixelSize) {
+      throw ArgumentError.value(
+        size,
+        'size',
+        '马赛克粒度必须在 $minMaskPixelSize 到 $maxMaskPixelSize 之间',
+      );
+    }
+    _updateMaskSettings(_maskSettings.copyWith(pixelSize: size), commit: commit);
+  }
+
+  void setMaskPadding(double padding, {bool commit = true}) =>
+      _updateMaskSettings(
+        _maskSettings.copyWith(padding: padding),
+        commit: commit,
+      );
+
+  void commitMaskSettings() {
+    _ensureEditable();
+    if (_historyIndex >= 0 && _historyIndex < _history.length) {
+      final last = _history[_historyIndex].settings;
+      if (last.style == _maskSettings.style &&
+          last.colorMode == _maskSettings.colorMode &&
+          last.color == _maskSettings.color &&
+          last.padding == _maskSettings.padding &&
+          last.blurStrength == _maskSettings.blurStrength &&
+          last.pixelSize == _maskSettings.pixelSize) {
+        return;
+      }
+    }
+    _recordHistory();
+    _persistPreferredSettings(_maskSettings);
+    _refreshAdaptivePreviewColors();
+    notifyListeners();
+  }
 
   Future<void> clear() async {
     final operationToken = ++_operationToken;
@@ -257,7 +365,7 @@ class RedactionController extends ChangeNotifier {
     _candidates = const [];
     _masks = const [];
     _invalidateAdaptivePreviewColors();
-    _maskSettings = MaskStyleSettings.defaultSettings;
+    _maskSettings = _preferredSettings;
     _resetHistory();
     _error = null;
     notifyListeners();
@@ -297,13 +405,14 @@ class RedactionController extends ChangeNotifier {
       .clampTo(_imageSize!)
       .normalized();
 
-  void _updateMaskSettings(MaskStyleSettings settings) {
+  void _updateMaskSettings(MaskStyleSettings settings, {bool commit = true}) {
     _ensureEditable();
     if (_maskSettings.style == settings.style &&
         _maskSettings.colorMode == settings.colorMode &&
         _maskSettings.color == settings.color &&
         _maskSettings.padding == settings.padding &&
-        _maskSettings.blurStrength == settings.blurStrength) {
+        _maskSettings.blurStrength == settings.blurStrength &&
+        _maskSettings.pixelSize == settings.pixelSize) {
       return;
     }
     _maskSettings = settings;
@@ -314,12 +423,68 @@ class RedactionController extends ChangeNotifier {
           colorMode: settings.colorMode,
           color: settings.color,
           blurStrength: settings.blurStrength,
+          pixelSize: settings.pixelSize,
           rect: _expandedRect(mask.sourceRect),
         ),
     ];
-    _recordHistory();
-    _refreshAdaptivePreviewColors();
+    if (commit) {
+      _recordHistory();
+      _persistPreferredSettings(_maskSettings);
+      _refreshAdaptivePreviewColors();
+    }
     notifyListeners();
+  }
+
+  static MaskStyleSettings _loadPreferredSettings(
+    SharedPreferences? preferences,
+  ) {
+    if (preferences == null) return MaskStyleSettings.defaultSettings;
+    final styleName = preferences.getString(_prefStyleKey);
+    final style = MaskStyle.values.firstWhere(
+      (item) => item.name == styleName,
+      orElse: () => MaskStyleSettings.defaultSettings.style,
+    );
+    final colorModeName = preferences.getString(_prefColorModeKey);
+    final colorMode = MaskColorMode.values.firstWhere(
+      (item) => item.name == colorModeName,
+      orElse: () => MaskStyleSettings.defaultSettings.colorMode,
+    );
+    final color =
+        preferences.getInt(_prefColorKey) ??
+        MaskStyleSettings.defaultSettings.color;
+    final padding =
+        (preferences.getDouble(_prefPaddingKey) ??
+                MaskStyleSettings.defaultSettings.padding)
+            .clamp(0.0, 12.0)
+            .toDouble();
+    final blurStrength =
+        (preferences.getDouble(_prefBlurKey) ?? defaultMaskBlurStrength)
+            .clamp(minMaskBlurStrength, maxMaskBlurStrength)
+            .toDouble();
+    final pixelSize =
+        (preferences.getInt(_prefPixelSizeKey) ?? defaultMaskPixelSize)
+            .clamp(minMaskPixelSize, maxMaskPixelSize)
+            .toInt();
+    return MaskStyleSettings(
+      style: style,
+      colorMode: colorMode,
+      color: color,
+      padding: padding,
+      blurStrength: blurStrength,
+      pixelSize: pixelSize,
+    );
+  }
+
+  void _persistPreferredSettings(MaskStyleSettings settings) {
+    _preferredSettings = settings;
+    final prefs = _preferences;
+    if (prefs == null) return;
+    unawaited(prefs.setString(_prefStyleKey, settings.style.name));
+    unawaited(prefs.setString(_prefColorModeKey, settings.colorMode.name));
+    unawaited(prefs.setInt(_prefColorKey, settings.color));
+    unawaited(prefs.setDouble(_prefPaddingKey, settings.padding));
+    unawaited(prefs.setDouble(_prefBlurKey, settings.blurStrength));
+    unawaited(prefs.setInt(_prefPixelSizeKey, settings.pixelSize));
   }
 
   void _setCandidateSelection(String id, bool selected) {

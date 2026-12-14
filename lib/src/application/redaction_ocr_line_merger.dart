@@ -33,7 +33,7 @@ class RedactionOcrLineMerger {
     RawDetection candidate,
   ) {
     for (final group in groups) {
-      if (_sameVisualLine(group, candidate)) return group;
+      if (_sameVisualRegion(group, candidate)) return group;
     }
     return null;
   }
@@ -45,30 +45,31 @@ class RedactionOcrLineMerger {
     final symbols = _mergeSymbols(ordered);
     if (symbols.isEmpty) return primary;
     final symbolText = symbols.map((symbol) => symbol.text).join();
-    final compatible = _compatibleText(primary.text, symbolText);
-    final text = compatible ? symbolText : primary.text ?? symbolText;
+    final primaryCompact = _compact(primary.text ?? '');
+    final symbolCompact = _compact(symbolText);
+    final useSymbols =
+        primaryCompact.isEmpty ||
+        symbolCompact == primaryCompact ||
+        (symbolCompact.contains(primaryCompact) &&
+            symbolCompact.length >= primaryCompact.length);
+    final text = useSymbols ? symbolText : primary.text ?? symbolText;
     final symbolRect = symbols
         .skip(1)
         .fold(symbols.first.rect, (rect, symbol) => rect.union(symbol.rect));
     return RawDetection(
       kind: 'textLine',
       text: text,
-      rect: group
-          .skip(1)
-          .fold(group.first.rect, (rect, item) => rect.union(item.rect)),
+      rect: useSymbols
+          ? group
+                .skip(1)
+                .fold(group.first.rect, (rect, item) => rect.union(item.rect))
+          : primary.rect,
       confidence: group.map((item) => item.confidence).reduce(math.max),
       recognizer: primary.recognizer,
-      fragments: compatible
+      fragments: useSymbols
           ? [TextFragment(text: text, rect: symbolRect, symbols: symbols)]
           : primary.fragments,
     );
-  }
-
-  bool _compatibleText(String? primary, String symbols) {
-    if (primary == null || primary.trim().isEmpty) return true;
-    final first = _compact(primary);
-    final second = _compact(symbols);
-    return first == second;
   }
 
   String _compact(String value) =>
@@ -103,7 +104,11 @@ class RedactionOcrLineMerger {
     });
   }
 
-  bool _sameVisualLine(List<RawDetection>? group, RawDetection candidate) {
+  /// Only merge detections that overlap the same visual text region (e.g.
+  /// Chinese and Latin recognizers reporting the same line). Horizontally
+  /// separated columns on the same row are kept as independent lines so no
+  /// text is silently discarded.
+  bool _sameVisualRegion(List<RawDetection>? group, RawDetection candidate) {
     if (group == null || group.isEmpty) return false;
     if (!_isLineGeometry(candidate)) return false;
     return group.any((line) {
@@ -112,19 +117,14 @@ class RedactionOcrLineMerger {
           math.min(line.rect.bottom, candidate.rect.bottom) -
           math.max(line.rect.top, candidate.rect.top);
       if (verticalOverlap <= 0) return false;
-      final height = math.min(line.rect.height, candidate.rect.height);
-      if (verticalOverlap / height < 0.45) return false;
-      if (line.fragments.every((fragment) => fragment.symbols.isEmpty) &&
-          candidate.fragments.every((fragment) => fragment.symbols.isEmpty)) {
-        final horizontalOverlap =
-            math.min(line.rect.right, candidate.rect.right) -
-            math.max(line.rect.left, candidate.rect.left);
-        final minWidth = math.min(line.rect.width, candidate.rect.width);
-        if (horizontalOverlap / minWidth < 0.65) return false;
-      }
-      final horizontalGap = _horizontalGap(line.rect, candidate.rect);
-      return horizontalGap <=
-          math.max(line.rect.height, candidate.rect.height) * 2.5;
+      final minHeight = math.min(line.rect.height, candidate.rect.height);
+      if (verticalOverlap / minHeight < 0.45) return false;
+      final horizontalOverlap =
+          math.min(line.rect.right, candidate.rect.right) -
+          math.max(line.rect.left, candidate.rect.left);
+      if (horizontalOverlap <= 0) return false;
+      final minWidth = math.min(line.rect.width, candidate.rect.width);
+      return horizontalOverlap / minWidth >= 0.45;
     });
   }
 
@@ -135,20 +135,14 @@ class RedactionOcrLineMerger {
     return height <= width * 8;
   }
 
-  static double _horizontalGap(PixelRect first, PixelRect second) {
-    if (first.overlaps(second)) return 0;
-    if (first.right < second.left) return second.left - first.right;
-    return first.left - second.right;
-  }
-
   static int _comparePosition(RawDetection first, RawDetection second) {
     final top = first.rect.top.compareTo(second.rect.top);
     return top == 0 ? first.rect.left.compareTo(second.rect.left) : top;
   }
 
   static int _compareSymbolPosition(TextSymbol first, TextSymbol second) {
-    final top = first.rect.top.compareTo(second.rect.top);
-    return top == 0 ? first.rect.left.compareTo(second.rect.left) : top;
+    final left = first.rect.left.compareTo(second.rect.left);
+    return left == 0 ? first.rect.top.compareTo(second.rect.top) : left;
   }
 
   static int _compareRecognizerPriority(
@@ -158,6 +152,9 @@ class RedactionOcrLineMerger {
     final firstScore = _recognizerScore(first);
     final secondScore = _recognizerScore(second);
     if (firstScore != secondScore) return secondScore.compareTo(firstScore);
+    final firstLength = (first.text ?? '').trim().length;
+    final secondLength = (second.text ?? '').trim().length;
+    if (firstLength != secondLength) return secondLength.compareTo(firstLength);
     return second.fragments.length.compareTo(first.fragments.length);
   }
 

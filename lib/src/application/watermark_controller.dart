@@ -1,17 +1,29 @@
 /// 隐私保护水印会话状态。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:pixelforge/src/application/watermark_renderer.dart';
 import 'package:pixelforge/src/domain/models.dart';
 import 'package:pixelforge/src/infrastructure/storage/watermark_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const defaultWatermarkText = '仅供XX办理使用';
 
 class WatermarkController extends ChangeNotifier {
-  WatermarkController({required this.store});
+  WatermarkController({required this.store, SharedPreferences? preferences})
+    : _preferences = preferences {
+    final stored = preferences?.getString(_prefTextKey);
+    if (stored != null && stored.trim().isNotEmpty) {
+      _text = stored;
+    }
+  }
+
+  static const _prefTextKey = 'watermark_last_text';
 
   final WatermarkStore store;
+  final SharedPreferences? _preferences;
 
   String? _imagePath;
   ImageSize? _imageSize;
@@ -65,6 +77,10 @@ class WatermarkController extends ChangeNotifier {
   void setText(String text) {
     if (_text == text) return;
     _text = text;
+    if (text.trim().isNotEmpty) {
+      final prefs = _preferences;
+      if (prefs != null) unawaited(prefs.setString(_prefTextKey, text));
+    }
     notifyListeners();
   }
 

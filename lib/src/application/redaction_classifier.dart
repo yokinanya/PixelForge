@@ -67,7 +67,7 @@ class SensitiveTextClassifier {
         ),
       );
     }
-    if (item.kind != 'textLine') return;
+    if (item.kind != 'textLine' && item.kind != 'addressLine') return;
     if (!_isLikelyText(text)) return;
     _addWordCandidates(output, item, text, matches);
   }
@@ -247,7 +247,7 @@ class SensitiveTextClassifier {
       for (final candidate in candidates)
         if (!codes.any(
           (code) =>
-              code.rect.overlaps(candidate.rect) &&
+              _centerInside(candidate.rect, code.rect) &&
               candidate.kind != DetectionKind.qrCode &&
               candidate.kind != DetectionKind.barcode,
         ))
@@ -255,13 +255,21 @@ class SensitiveTextClassifier {
     ];
   }
 
-  bool _hasRecognizedCharacter(String text) =>
-      RegExp(r'[\u4e00-\u9fffA-Za-z0-9]').hasMatch(text);
+  bool _centerInside(PixelRect inner, PixelRect outer) {
+    final cx = (inner.left + inner.right) / 2;
+    final cy = (inner.top + inner.bottom) / 2;
+    return outer.contains(cx, cy);
+  }
+
+  bool _hasRecognizedCharacter(String text) => RegExp(
+    r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff10-\uff19\uff21-\uff3a\uff41-\uff5aA-Za-z0-9\u00c0-\u024f]',
+  ).hasMatch(text);
 
   bool _isLikelyText(String text) {
     final compact = text.replaceAll(RegExp(r'\s'), '');
-    if (compact.length < 8) return true;
+    if (compact.isEmpty) return false;
+    if (compact.length < 16) return true;
     final unique = compact.runes.toSet().length;
-    return unique / compact.length >= 0.35;
+    return unique >= 2;
   }
 }

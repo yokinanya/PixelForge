@@ -122,14 +122,24 @@ fn redact_ffi_roundtrip() {
 fn sample_mask_averages_returns_colors_in_request_order() {
     let source =
         std::env::temp_dir().join(format!("stitch_average_{}_source.png", std::process::id()));
-    image::RgbImage::from_fn(4, 2, |x, y| image::Rgb([x as u8 * 10, y as u8 * 30, 9]))
-        .save(&source)
-        .unwrap();
+    // Left half [0..8) is pure [20, 40, 60], right half [8..16) is pure [200, 210, 220],
+    // with black text blocks inside each half.
+    image::RgbImage::from_fn(16, 10, |x, y| {
+        if ((2..6).contains(&x) || (10..14).contains(&x)) && (3..7).contains(&y) {
+            image::Rgb([0, 0, 0])
+        } else if x < 8 {
+            image::Rgb([20, 40, 60])
+        } else {
+            image::Rgb([200, 210, 220])
+        }
+    })
+    .save(&source)
+    .unwrap();
     let request = serde_json::json!({
         "source_path": source.to_str(),
         "masks": [
-            {"x": 2, "y": 0, "w": 2, "h": 2},
-            {"x": 0, "y": 0, "w": 2, "h": 2},
+            {"x": 10, "y": 3, "w": 4, "h": 4},
+            {"x": 2, "y": 3, "w": 4, "h": 4},
         ],
     });
     let request_c = CString::new(request.to_string()).unwrap();
@@ -145,9 +155,45 @@ fn sample_mask_averages_returns_colors_in_request_order() {
     let response: serde_json::Value = serde_json::from_str(&response).unwrap();
     assert_eq!(
         response["data"]["colors"],
-        serde_json::json!([[25, 15, 9], [5, 15, 9]])
+        serde_json::json!([[200, 210, 220], [20, 40, 60]])
     );
     std::fs::remove_file(source).unwrap();
+}
+
+#[test]
+fn redact_ffi_pixelate_roundtrip() {
+    let dir = std::env::temp_dir();
+    let source = dir.join(format!("stitch_pixelate_{}_source.png", std::process::id()));
+    let output = dir.join(format!("stitch_pixelate_{}_output.png", std::process::id()));
+    image::RgbImage::from_fn(8, 8, |x, _| {
+        if x < 4 {
+            image::Rgb([0, 0, 0])
+        } else {
+            image::Rgb([200, 100, 50])
+        }
+    })
+    .save(&source)
+    .unwrap();
+    let request = serde_json::json!({
+        "source_path": source.to_str(),
+        "masks": [{"x": 2, "y": 0, "w": 4, "h": 4, "style": "pixelate", "pixel_size": 4}],
+        "format": "png",
+        "quality": 95,
+        "out_path": output.to_str(),
+    });
+    let request_c = CString::new(request.to_string()).unwrap();
+    let mut out: *mut c_char = std::ptr::null_mut();
+    let code = stitch_redact(request_c.as_ptr(), &mut out);
+    let json = unsafe { CStr::from_ptr(out) }
+        .to_string_lossy()
+        .into_owned();
+    stitch_free_string(out);
+    assert_eq!(code, 0, "pixelate redaction failed: {json}");
+    let image = image::open(&output).unwrap().into_rgb8();
+    assert_eq!(image.get_pixel(2, 0).0, [100, 50, 25]);
+    assert_eq!(image.get_pixel(5, 3).0, [100, 50, 25]);
+    std::fs::remove_file(source).ok();
+    std::fs::remove_file(output).ok();
 }
 
 #[test]

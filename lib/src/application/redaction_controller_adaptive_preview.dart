@@ -13,9 +13,9 @@ class _AdaptivePreviewRequest {
 }
 
 extension RedactionControllerAdaptivePreview on RedactionController {
-  void _invalidateAdaptivePreviewColors() {
+  void _invalidateAdaptivePreviewColors({bool clearColors = true}) {
     _adaptivePreviewGeneration++;
-    _adaptivePreviewColors = const {};
+    if (clearColors) _adaptivePreviewColors = const {};
     _adaptivePreviewing = false;
     _adaptivePreviewError = null;
     _pendingAdaptivePreview = null;
@@ -28,8 +28,16 @@ extension RedactionControllerAdaptivePreview on RedactionController {
             mask.colorMode == MaskColorMode.adaptive)
           mask,
     ];
-    _invalidateAdaptivePreviewColors();
-    if (masks.isEmpty) return;
+    if (masks.isEmpty) {
+      _invalidateAdaptivePreviewColors();
+      return;
+    }
+    final activeIds = {for (final mask in masks) mask.id};
+    _adaptivePreviewColors = {
+      for (final entry in _adaptivePreviewColors.entries)
+        if (activeIds.contains(entry.key)) entry.key: entry.value,
+    };
+    _invalidateAdaptivePreviewColors(clearColors: false);
 
     final sourcePath = _imagePath;
     if (sourcePath == null || !engine.available) {

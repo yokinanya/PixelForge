@@ -30,6 +30,8 @@ struct RedactionMaskJson {
     adaptive: bool,
     #[serde(default = "default_blur_strength")]
     blur_strength: f32,
+    #[serde(default = "default_pixel_size")]
+    pixel_size: u32,
 }
 
 #[derive(Deserialize)]
@@ -53,6 +55,10 @@ struct MaskAverageResultJson {
 
 fn default_blur_strength() -> f32 {
     8.0
+}
+
+fn default_pixel_size() -> u32 {
+    12
 }
 
 fn default_mask_color() -> u32 {
@@ -88,6 +94,7 @@ pub extern "C" fn stitch_redact(request_json: *const c_char, out_json: *mut *mut
             let style = match mask.style.as_str() {
                 "" | "solid" => RedactionStyle::Solid,
                 "blur" => RedactionStyle::Blur,
+                "pixelate" => RedactionStyle::Pixelate,
                 other => return Err(format!("未知遮挡样式: {other}")),
             };
             masks.push(RedactionRect {
@@ -103,6 +110,7 @@ pub extern "C" fn stitch_redact(request_json: *const c_char, out_json: *mut *mut
                 alpha: (mask.color >> 24) as u8,
                 style,
                 blur_strength: mask.blur_strength,
+                pixel_size: mask.pixel_size,
                 adaptive: mask.adaptive,
             });
         }
@@ -143,6 +151,7 @@ pub extern "C" fn stitch_sample_mask_averages(
                 alpha: u8::MAX,
                 style: RedactionStyle::Solid,
                 blur_strength: 8.0,
+                pixel_size: 12,
                 adaptive: true,
             })
             .collect::<Vec<_>>();

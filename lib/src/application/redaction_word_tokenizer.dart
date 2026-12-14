@@ -45,6 +45,19 @@ class RedactionWordTokenizer {
     if (cursor < text.length) {
       tokens.addAll(_tokenizeRange(text, cursor, text.length));
     }
+    if (tokens.isEmpty) {
+      final trimmed = text.trim();
+      if (trimmed.isNotEmpty) {
+        final start = text.indexOf(trimmed);
+        return [
+          RedactionWordToken(
+            start: start,
+            end: start + trimmed.length,
+            text: trimmed,
+          ),
+        ];
+      }
+    }
     return tokens;
   }
 
@@ -194,12 +207,19 @@ class RedactionWordTokenizer {
       );
 
   static bool _isHan(int codeUnit) =>
-      codeUnit >= _hanStart && codeUnit <= _hanEnd;
+      (codeUnit >= _hanStart && codeUnit <= _hanEnd) ||
+      (codeUnit >= 0x3400 && codeUnit <= 0x4DBF);
 
   static bool _isAlphaNumeric(int codeUnit) =>
-      codeUnit >= 0x30 && codeUnit <= 0x39 ||
-      codeUnit >= 0x41 && codeUnit <= 0x5A ||
-      codeUnit >= 0x61 && codeUnit <= 0x7A;
+      (codeUnit >= 0x30 && codeUnit <= 0x39) ||
+      (codeUnit >= 0x41 && codeUnit <= 0x5A) ||
+      (codeUnit >= 0x61 && codeUnit <= 0x7A) ||
+      (codeUnit >= 0x00C0 && codeUnit <= 0x024F) ||
+      (codeUnit >= 0x3040 && codeUnit <= 0x30FF) ||
+      (codeUnit >= 0xAC00 && codeUnit <= 0xD7AF) ||
+      (codeUnit >= 0xFF10 && codeUnit <= 0xFF19) ||
+      (codeUnit >= 0xFF21 && codeUnit <= 0xFF3A) ||
+      (codeUnit >= 0xFF41 && codeUnit <= 0xFF5A);
 
   static bool _isWordConnector(int codeUnit) =>
       codeUnit == 0x2B ||

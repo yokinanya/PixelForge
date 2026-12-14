@@ -15,7 +15,14 @@ import 'package:pixelforge/src/features/watermark/watermark_painter.dart';
 import 'package:pixelforge/src/infrastructure/storage/public_media_store.dart';
 import 'package:pixelforge/src/infrastructure/storage/share_store.dart';
 
-const _watermarkControlsReservedHeight = 92.0;
+const _watermarkControlsReservedHeight = 136.0;
+
+const _watermarkPresets = <String>[
+  defaultWatermarkText,
+  '仅用于实名认证',
+  '仅限本次业务办理，他用无效',
+  '仅供租房签约使用',
+];
 
 class WatermarkPage extends ConsumerStatefulWidget {
   const WatermarkPage({super.key, this.initialImagePath});
@@ -33,9 +40,9 @@ class _WatermarkPageState extends ConsumerState<WatermarkPage> {
   @override
   void initState() {
     super.initState();
-    _textController = TextEditingController(text: defaultWatermarkText)
+    final initialText = ref.read(watermarkProvider).text;
+    _textController = TextEditingController(text: initialText)
       ..addListener(_handleTextChanged);
-    ref.read(watermarkProvider).setText(_textController.text);
     final path = widget.initialImagePath;
     if (path != null) unawaited(ref.read(watermarkProvider).importImage(path));
   }
@@ -199,7 +206,31 @@ class _WatermarkWorkspace extends StatelessWidget {
                 minimum: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final preset in _watermarkPresets) ...[
+                            ActionChip(
+                              label: Text(preset),
+                              onPressed: busy
+                                  ? null
+                                  : () {
+                                      textController.text = preset;
+                                      textController.selection =
+                                          TextSelection.collapsed(
+                                            offset: preset.length,
+                                          );
+                                    },
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     TextField(
                       controller: textController,
                       enabled: !busy,
@@ -241,33 +272,37 @@ class _WatermarkPreview extends StatelessWidget {
           height = constraints.maxHeight;
           width = height * aspectRatio;
         }
-        return Center(
-          child: SizedBox(
-            width: width,
-            height: height,
-            child: ClipRect(
-              child: Stack(
-                fit: StackFit.expand,
-                clipBehavior: Clip.hardEdge,
-                children: [
-                  StaticImageFile(
-                    path: path,
-                    fit: BoxFit.fill,
-                    cacheWidth: imageSize.width.clamp(1, 1024).toInt(),
-                    filterQuality: FilterQuality.low,
-                  ),
-                  IgnorePointer(
-                    child: CustomPaint(
-                      painter: WatermarkPainter(
-                        text,
-                        Size(
-                          imageSize.width.toDouble(),
-                          imageSize.height.toDouble(),
+        return InteractiveViewer(
+          minScale: 1,
+          maxScale: 5,
+          child: Center(
+            child: SizedBox(
+              width: width,
+              height: height,
+              child: ClipRect(
+                child: Stack(
+                  fit: StackFit.expand,
+                  clipBehavior: Clip.hardEdge,
+                  children: [
+                    StaticImageFile(
+                      path: path,
+                      fit: BoxFit.fill,
+                      cacheWidth: imageSize.width.clamp(1, 1024).toInt(),
+                      filterQuality: FilterQuality.low,
+                    ),
+                    IgnorePointer(
+                      child: CustomPaint(
+                        painter: WatermarkPainter(
+                          text,
+                          Size(
+                            imageSize.width.toDouble(),
+                            imageSize.height.toDouble(),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

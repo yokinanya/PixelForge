@@ -7,9 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:pixelforge/src/application/redaction_models.dart';
 import 'package:pixelforge/src/domain/models.dart';
 import 'package:pixelforge/src/features/common/static_image_file.dart';
-import 'package:pixelforge/src/features/redaction/redaction_adaptive_preview_status.dart';
 import 'package:pixelforge/src/features/redaction/redaction_blur_overlay.dart';
 import 'package:pixelforge/src/features/redaction/redaction_candidate_layout.dart';
+import 'package:pixelforge/src/features/redaction/redaction_pixelate_overlay.dart';
 
 class RedactionCanvas extends StatefulWidget {
   const RedactionCanvas({
@@ -22,7 +22,11 @@ class RedactionCanvas extends StatefulWidget {
     this.adaptivePreviewing = false,
     this.adaptivePreviewError,
     required this.mode,
+    this.showCandidateOutlines = false,
+    this.hideMasks = false,
     required this.onSelectCandidate,
+    this.onLongPressCandidate,
+    this.onRemoveManualMask,
     required this.onAddManualRect,
   });
 
@@ -34,7 +38,11 @@ class RedactionCanvas extends StatefulWidget {
   final bool adaptivePreviewing;
   final String? adaptivePreviewError;
   final RedactionInteractionMode mode;
+  final bool showCandidateOutlines;
+  final bool hideMasks;
   final ValueChanged<String> onSelectCandidate;
+  final ValueChanged<String>? onLongPressCandidate;
+  final ValueChanged<String>? onRemoveManualMask;
   final ValueChanged<PixelRect> onAddManualRect;
 
   @override
@@ -43,6 +51,7 @@ class RedactionCanvas extends StatefulWidget {
 
 class _RedactionCanvasState extends State<RedactionCanvas> {
   final _transformationController = TransformationController();
+  final _activePointers = <int>{};
   Offset? _dragStart;
   Offset? _dragCurrent;
   var _zoomScale = 1.0;
@@ -53,6 +62,11 @@ class _RedactionCanvasState extends State<RedactionCanvas> {
     if (oldWidget.path != widget.path) {
       _transformationController.value = Matrix4.identity();
       _zoomScale = 1.0;
+    }
+    if (oldWidget.mode != widget.mode &&
+        widget.mode != RedactionInteractionMode.freeBox) {
+      _dragStart = null;
+      _dragCurrent = null;
     }
   }
 
@@ -80,28 +94,44 @@ class _RedactionCanvasState extends State<RedactionCanvas> {
 
   Widget _buildViewport(BoxConstraints constraints, double scale) {
     final freeBox = widget.mode == RedactionInteractionMode.freeBox;
-    return ColoredBox(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: SizedBox(
-        width: constraints.maxWidth,
-        height: constraints.maxHeight,
-        child: InteractiveViewer(
-          transformationController: _transformationController,
-          constrained: false,
-          panEnabled: !freeBox,
-          scaleEnabled: !freeBox,
-          minScale: 1,
-          maxScale: 6,
-          boundaryMargin: const EdgeInsets.all(80),
-          onInteractionEnd: (_) => _updateZoomScale(),
-          child: SizedBox(
-            width: constraints.maxWidth,
-            height: constraints.maxHeight,
-            child: Center(
-              child: SizedBox(
-                width: widget.size.width * scale,
-                height: widget.size.height * scale,
-                child: _buildEditor(scale, freeBox),
+    final multiTouch = _activePointers.length >= 2;
+    return Listener(
+      onPointerDown: (event) {
+        _activePointers.add(event.pointer);
+        if (_activePointers.length >= 2 && _dragStart != null) {
+          setState(() {
+            _dragStart = null;
+            _dragCurrent = null;
+          });
+        } else if (freeBox && _activePointers.length == 2) {
+          setState(() {});
+        }
+      },
+      onPointerUp: _handlePointerEnd,
+      onPointerCancel: _handlePointerEnd,
+      child: ColoredBox(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        child: SizedBox(
+          width: constraints.maxWidth,
+          height: constraints.maxHeight,
+          child: InteractiveViewer(
+            transformationController: _transformationController,
+            constrained: false,
+            panEnabled: !freeBox || multiTouch,
+            scaleEnabled: true,
+            minScale: 1,
+            maxScale: 6,
+            boundaryMargin: const EdgeInsets.all(80),
+            onInteractionEnd: (_) => _updateZoomScale(),
+            child: SizedBox(
+              width: constraints.maxWidth,
+              height: constraints.maxHeight,
+              child: Center(
+                child: SizedBox(
+                  width: widget.size.width * scale,
+                  height: widget.size.height * scale,
+                  child: _buildEditor(scale, freeBox),
+                ),
               ),
             ),
           ),
@@ -110,39 +140,65 @@ class _RedactionCanvasState extends State<RedactionCanvas> {
     );
   }
 
+  void _handlePointerEnd(PointerEvent event) {
+    final hadMulti = _activePointers.length >= 2;
+    _activePointers.remove(event.pointer);
+    if (hadMulti && _activePointers.length < 2 && mounted) {
+      setState(() {});
+    }
+  }
+
   Widget _buildEditor(double scale, bool freeBox) {
     final displayWidth = widget.size.width * scale;
+    final canDrawBox = freeBox && _activePointers.length <= 1;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapUp: (details) => _selectAt(details.localPosition, scale),
-      onPanStart: freeBox
+      onLongPressStart: widget.mode == RedactionInteractionMode.selection
+          ? (details) => _longPressAt(details.localPosition, scale)
+          : null,
+      onPanStart: canDrawBox
           ? (details) => setState(() {
               _dragStart = details.localPosition;
               _dragCurrent = details.localPosition;
             })
           : null,
-      onPanUpdate: freeBox
-          ? (details) => setState(() {
-              _dragCurrent = details.localPosition;
+      onPanUpdate: canDrawBox
+          ? (details) {
+              if (_dragStart == null) return;
+              setState(() {
+                _dragCurrent = details.localPosition;
+              });
+            }
+          : null,
+      onPanEnd: canDrawBox ? (_) => _finishDrag(scale) : null,
+      onPanCancel: canDrawBox
+          ? () => setState(() {
+              _dragStart = null;
+              _dragCurrent = null;
             })
           : null,
-      onPanEnd: freeBox ? (_) => _finishDrag(scale) : null,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (widget.masks.any((mask) => mask.style == MaskStyle.blur))
+          if (!widget.hideMasks &&
+              widget.masks.any((mask) => mask.style == MaskStyle.blur))
             RedactionBlurredImage(
+              masks: widget.masks,
+              scale: scale,
+              child: _buildSourceImage(displayWidth),
+            )
+          else if (!widget.hideMasks &&
+              widget.masks.any((mask) => mask.style == MaskStyle.pixelate))
+            RedactionPixelatedImage(
+              path: widget.path,
+              imageSize: widget.size,
               masks: widget.masks,
               scale: scale,
               child: _buildSourceImage(displayWidth),
             )
           else
             _buildSourceImage(displayWidth),
-          if (_hasMissingAdaptiveColor)
-            AdaptivePreviewStatus(
-              processing: widget.adaptivePreviewing,
-              error: widget.adaptivePreviewError,
-            ),
           _buildRedactionPaint(scale),
         ],
       ),
@@ -157,9 +213,9 @@ class _RedactionCanvasState extends State<RedactionCanvas> {
         candidates: widget.candidates,
         masks: widget.masks,
         adaptiveColors: widget.adaptiveColors,
-        adaptivePreviewing: widget.adaptivePreviewing,
-        adaptivePreviewError: widget.adaptivePreviewError,
         mode: widget.mode,
+        showCandidateOutlines: widget.showCandidateOutlines,
+        hideMasks: widget.hideMasks,
         draft: _draft(scale),
         draftColor: scheme.primary,
         candidateColor: scheme.secondary,
@@ -177,13 +233,6 @@ class _RedactionCanvasState extends State<RedactionCanvas> {
             .toInt(),
     filterQuality: FilterQuality.medium,
     errorBuilder: (_, error, _) => Center(child: Text('图片无法读取：$error')),
-  );
-
-  bool get _hasMissingAdaptiveColor => widget.masks.any(
-    (mask) =>
-        mask.style == MaskStyle.solid &&
-        mask.colorMode == MaskColorMode.adaptive &&
-        !widget.adaptiveColors.containsKey(mask.id),
   );
 
   void _updateZoomScale() {
@@ -206,12 +255,42 @@ class _RedactionCanvasState extends State<RedactionCanvas> {
     if (widget.mode != RedactionInteractionMode.selection) return;
     final x = position.dx / scale;
     final y = position.dy / scale;
+    // Allow tapping an existing manual mask to remove it directly.
+    if (widget.onRemoveManualMask != null) {
+      final manualHits =
+          widget.masks
+              .where(
+                (mask) =>
+                    mask.source == MaskSource.manual &&
+                    mask.rect.contains(x, y),
+              )
+              .toList()
+            ..sort((a, b) => _area(a.rect).compareTo(_area(b.rect)));
+      if (manualHits.isNotEmpty) {
+        widget.onRemoveManualMask!(manualHits.first.id);
+        return;
+      }
+    }
+    final hit = _hitCandidate(x, y);
+    if (hit != null) widget.onSelectCandidate(hit.id);
+  }
+
+  void _longPressAt(Offset position, double scale) {
+    final handler = widget.onLongPressCandidate;
+    if (handler == null) return;
+    final x = position.dx / scale;
+    final y = position.dy / scale;
+    final hit = _hitCandidate(x, y);
+    if (hit != null) handler(hit.id);
+  }
+
+  DetectionCandidate? _hitCandidate(double x, double y) {
     final visible =
         widget.candidates
             .where((candidate) => candidate.rect.contains(x, y))
             .toList()
           ..sort(_compareTapPriority);
-    if (visible.isNotEmpty) widget.onSelectCandidate(visible.first.id);
+    return visible.isEmpty ? null : visible.first;
   }
 
   int _compareTapPriority(DetectionCandidate first, DetectionCandidate second) {
@@ -241,9 +320,9 @@ class _RedactionPainter extends CustomPainter {
     required this.candidates,
     required this.masks,
     required this.adaptiveColors,
-    required this.adaptivePreviewing,
-    required this.adaptivePreviewError,
     required this.mode,
+    required this.showCandidateOutlines,
+    required this.hideMasks,
     required this.draft,
     required this.draftColor,
     required this.candidateColor,
@@ -253,24 +332,35 @@ class _RedactionPainter extends CustomPainter {
   final List<DetectionCandidate> candidates;
   final List<MaskRegion> masks;
   final Map<String, int> adaptiveColors;
-  final bool adaptivePreviewing;
-  final String? adaptivePreviewError;
   final RedactionInteractionMode mode;
+  final bool showCandidateOutlines;
+  final bool hideMasks;
   final PixelRect? draft;
   final Color draftColor;
   final Color candidateColor;
 
   @override
   void paint(Canvas canvas, Size displaySize) {
-    _drawMasks(canvas);
-    if (mode == RedactionInteractionMode.selection) _drawCandidates(canvas);
+    if (!hideMasks) _drawMasks(canvas);
+    if (!hideMasks &&
+        mode == RedactionInteractionMode.selection &&
+        showCandidateOutlines) {
+      _drawCandidates(canvas);
+    }
     if (mode == RedactionInteractionMode.freeBox && draft != null) {
       _drawRect(
         canvas,
         draft!,
         Paint()
+          ..style = PaintingStyle.fill
+          ..color = draftColor.withValues(alpha: 0.14),
+      );
+      _drawRect(
+        canvas,
+        draft!,
+        Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 3
+          ..strokeWidth = 2.5
           ..color = draftColor,
       );
     }
@@ -295,8 +385,8 @@ class _RedactionPainter extends CustomPainter {
   void _drawCandidates(Canvas canvas) {
     final outline = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..color = candidateColor;
+      ..strokeWidth = 1.5
+      ..color = candidateColor.withValues(alpha: 0.85);
     for (final rect in mergeAdjacentTextCandidateRects(
       candidates,
       includeSelected: true,
@@ -325,6 +415,8 @@ class _RedactionPainter extends CustomPainter {
   bool shouldRepaint(covariant _RedactionPainter oldDelegate) =>
       oldDelegate.scale != scale ||
       oldDelegate.mode != mode ||
+      oldDelegate.showCandidateOutlines != showCandidateOutlines ||
+      oldDelegate.hideMasks != hideMasks ||
       oldDelegate.candidates != candidates ||
       oldDelegate.masks != masks ||
       oldDelegate.adaptiveColors != adaptiveColors ||

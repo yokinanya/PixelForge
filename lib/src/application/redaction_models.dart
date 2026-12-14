@@ -14,6 +14,7 @@ enum DetectionKind {
   url,
   ipAddress,
   longNumber,
+  licensePlate,
   personName,
   address,
   qrCode,
@@ -23,13 +24,17 @@ enum DetectionKind {
 
 enum MaskSource { automatic, manual }
 
-enum MaskStyle { solid, blur }
+enum MaskStyle { solid, pixelate, blur }
 
 enum MaskColorMode { adaptive, fixed }
 
 const minMaskBlurStrength = 1.0;
-const maxMaskBlurStrength = 16.0;
+const maxMaskBlurStrength = 32.0;
 const defaultMaskBlurStrength = 8.0;
+
+const minMaskPixelSize = 6;
+const maxMaskPixelSize = 48;
+const defaultMaskPixelSize = 14;
 
 class MaskStyleSettings {
   const MaskStyleSettings({
@@ -38,6 +43,7 @@ class MaskStyleSettings {
     required this.color,
     required this.padding,
     this.blurStrength = defaultMaskBlurStrength,
+    this.pixelSize = defaultMaskPixelSize,
   });
 
   static const defaultSettings = MaskStyleSettings(
@@ -52,6 +58,7 @@ class MaskStyleSettings {
   final int color;
   final double padding;
   final double blurStrength;
+  final int pixelSize;
 
   MaskStyleSettings copyWith({
     MaskStyle? style,
@@ -59,12 +66,14 @@ class MaskStyleSettings {
     int? color,
     double? padding,
     double? blurStrength,
+    int? pixelSize,
   }) => MaskStyleSettings(
     style: style ?? this.style,
     colorMode: colorMode ?? this.colorMode,
     color: color ?? this.color,
     padding: padding ?? this.padding,
     blurStrength: blurStrength ?? this.blurStrength,
+    pixelSize: pixelSize ?? this.pixelSize,
   );
 }
 
@@ -205,6 +214,7 @@ class DetectionCandidate {
     colorMode: settings.colorMode,
     color: settings.color,
     blurStrength: settings.blurStrength,
+    pixelSize: settings.pixelSize,
   );
 }
 
@@ -218,6 +228,7 @@ class MaskRegion {
     required this.colorMode,
     required this.color,
     required this.blurStrength,
+    this.pixelSize = defaultMaskPixelSize,
   });
 
   final String id;
@@ -228,6 +239,7 @@ class MaskRegion {
   final MaskColorMode colorMode;
   final int color;
   final double blurStrength;
+  final int pixelSize;
 
   MaskRegion copyWith({
     PixelRect? rect,
@@ -236,6 +248,7 @@ class MaskRegion {
     MaskColorMode? colorMode,
     int? color,
     double? blurStrength,
+    int? pixelSize,
   }) => MaskRegion(
     id: id,
     rect: rect ?? this.rect,
@@ -245,6 +258,7 @@ class MaskRegion {
     colorMode: colorMode ?? this.colorMode,
     color: color ?? this.color,
     blurStrength: blurStrength ?? this.blurStrength,
+    pixelSize: pixelSize ?? this.pixelSize,
   );
 
   Map<String, dynamic> toJson() => {
@@ -253,6 +267,7 @@ class MaskRegion {
     'source': source.name,
     'style': style.name,
     'blur_strength': blurStrength,
+    'pixel_size': pixelSize,
     'adaptive': colorMode == MaskColorMode.adaptive,
     'color': color,
   };

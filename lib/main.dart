@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pixelforge/src/app_brand.dart';
 import 'package:pixelforge/src/application/session_controller.dart';
 import 'package:pixelforge/src/application/session_provider.dart';
+import 'package:pixelforge/src/application/pattern_watermark_controller.dart';
+import 'package:pixelforge/src/application/pattern_watermark_provider.dart';
 import 'package:pixelforge/src/application/redaction_controller.dart';
 import 'package:pixelforge/src/application/redaction_exporter.dart';
 import 'package:pixelforge/src/application/redaction_provider.dart';
@@ -16,6 +18,7 @@ import 'package:pixelforge/src/features/home/home_page.dart';
 import 'package:pixelforge/src/infrastructure/ffi/rust_bridge.dart';
 import 'package:pixelforge/src/infrastructure/ffi/native_stitch_engine.dart';
 import 'package:pixelforge/src/infrastructure/redaction/redaction_detector.dart';
+import 'package:pixelforge/src/infrastructure/storage/pattern_watermark_store.dart';
 import 'package:pixelforge/src/infrastructure/storage/redaction_store.dart';
 import 'package:pixelforge/src/infrastructure/storage/temp_store.dart';
 import 'package:pixelforge/src/infrastructure/storage/watermark_store.dart';
@@ -35,17 +38,27 @@ Future<void> main() async {
     store: store,
     engine: NativeStitchEngine(nativeBridge),
   );
+  final preferences = await SharedPreferences.getInstance();
   final redactionStore = await RedactionStore.instance();
   await redactionStore.clear();
   final redaction = RedactionController(
     store: redactionStore,
     detector: const MethodChannelRedactionDetector(),
     engine: RedactionExporter(nativeBridge),
+    preferences: preferences,
   );
   final watermarkStore = await WatermarkStore.instance();
   await watermarkStore.clear();
-  final watermark = WatermarkController(store: watermarkStore);
-  final preferences = await SharedPreferences.getInstance();
+  final watermark = WatermarkController(
+    store: watermarkStore,
+    preferences: preferences,
+  );
+  final patternWatermarkStore = await PatternWatermarkStore.instance();
+  await patternWatermarkStore.clearSession();
+  final patternWatermark = PatternWatermarkController(
+    store: patternWatermarkStore,
+    preferences: preferences,
+  );
   final theme = await ThemeController.fromPreferences(preferences);
   final share = ShareController(preferences: preferences);
   await share.initialize();
@@ -56,6 +69,7 @@ Future<void> main() async {
         sessionProvider.overrideWith((ref) => session),
         redactionProvider.overrideWith((ref) => redaction),
         watermarkProvider.overrideWith((ref) => watermark),
+        patternWatermarkProvider.overrideWith((ref) => patternWatermark),
         shareProvider.overrideWith((ref) => share),
         themeProvider.overrideWith((ref) => theme),
       ],

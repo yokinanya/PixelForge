@@ -9,7 +9,19 @@ class RedactionTextRules {
   static final _email = RegExp(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+');
   static final _url = RegExp(r'(?:https?://|www\.)\S+', caseSensitive: false);
   static final _ip = RegExp(r'(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)');
-  static final _phone = RegExp(r'(?:\+?86[\s-]?)?1[3-9]\d{9}');
+  static final _phone = RegExp(
+    r'(?:\+?86[\s-]?)?(?<!\d)1[3-9]\d[\s-]?\d{4}[\s-]?\d{4}(?!\d)',
+  );
+  static final _landline = RegExp(r'(?<!\d)0\d{2,3}[\s-]\d{7,8}(?!\d)');
+  static final _idCard = RegExp(
+    r'(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\w)',
+  );
+  static final _groupedBankCard = RegExp(
+    r'(?<!\d)\d{4}(?:[\s-]\d{4}){2,4}(?!\d)',
+  );
+  static final _licensePlate = RegExp(
+    r'[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼使领][A-HJ-NP-Z][·•\-\s]?[A-HJ-NP-Z0-9]{5,6}(?![A-Za-z0-9])',
+  );
   static final _longNumber = RegExp(r'(?<!\d)\d{6,}(?!\d)');
   static final _nameLabel = RegExp(
     r'(?:姓\s*名|联\s*系\s*人|收\s*件\s*人|开\s*户\s*名|负\s*责\s*人|作\s*者|著\s*作\s*权\s*人|创\s*作\s*者)\s*[:：]?\s*([\u4e00-\u9fff](?:\s*[\u4e00-\u9fff]){1,3})',
@@ -68,6 +80,24 @@ class RedactionTextRules {
     }
     final found = <TextRuleMatch>[];
     _addPattern(found, text, _phone, DetectionKind.phone, 0.99, true);
+    _addPattern(found, text, _landline, DetectionKind.phone, 0.97, true);
+    _addPattern(found, text, _idCard, DetectionKind.longNumber, 0.99, true);
+    _addPattern(
+      found,
+      text,
+      _groupedBankCard,
+      DetectionKind.longNumber,
+      0.97,
+      true,
+    );
+    _addPattern(
+      found,
+      text,
+      _licensePlate,
+      DetectionKind.licensePlate,
+      0.97,
+      true,
+    );
     _addPattern(found, text, _email, DetectionKind.email, 0.99, true);
     _addUrls(found, text);
     _addIps(found, text);

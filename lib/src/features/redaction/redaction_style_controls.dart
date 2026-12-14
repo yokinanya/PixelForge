@@ -20,9 +20,14 @@ class RedactionStyleControls extends StatelessWidget {
           spacing: 8,
           children: [
             ChoiceChip(
-              label: const Text('实心块'),
+              label: const Text('无痕/色块'),
               selected: session.maskStyle == MaskStyle.solid,
               onSelected: (_) => session.setMaskStyle(MaskStyle.solid),
+            ),
+            ChoiceChip(
+              label: const Text('马赛克'),
+              selected: session.maskStyle == MaskStyle.pixelate,
+              onSelected: (_) => session.setMaskStyle(MaskStyle.pixelate),
             ),
             ChoiceChip(
               label: const Text('模糊'),
@@ -31,18 +36,35 @@ class RedactionStyleControls extends StatelessWidget {
             ),
           ],
         ),
+        if (session.maskStyle == MaskStyle.pixelate) ...[
+          const SizedBox(height: 6),
+          Text('马赛克粒度 ${session.maskPixelSize} px'),
+          Slider(
+            value: session.maskPixelSize.toDouble(),
+            min: minMaskPixelSize.toDouble(),
+            max: maxMaskPixelSize.toDouble(),
+            divisions: (maxMaskPixelSize - minMaskPixelSize) ~/ 2,
+            label: '${session.maskPixelSize} px',
+            onChanged: (value) =>
+                session.setMaskPixelSize(value.round(), commit: false),
+            onChangeEnd: (_) => session.commitMaskSettings(),
+          ),
+        ],
         if (session.maskStyle == MaskStyle.blur) ...[
-          Text('模糊程度 ${session.maskBlurStrength.toStringAsFixed(1)}'),
+          const SizedBox(height: 6),
+          Text('模糊程度 ${session.maskBlurStrength.toStringAsFixed(0)}'),
           Slider(
             value: session.maskBlurStrength,
             min: minMaskBlurStrength,
             max: maxMaskBlurStrength,
-            divisions: 15,
-            label: session.maskBlurStrength.toStringAsFixed(1),
-            onChanged: session.setMaskBlurStrength,
+            divisions: 31,
+            label: session.maskBlurStrength.toStringAsFixed(0),
+            onChanged: (value) =>
+                session.setMaskBlurStrength(value, commit: false),
+            onChangeEnd: (_) => session.commitMaskSettings(),
           ),
         ],
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
         Text('遮罩边缘扩展 ${session.maskPadding.round()} px'),
         Slider(
           value: session.maskPadding,
@@ -50,7 +72,8 @@ class RedactionStyleControls extends StatelessWidget {
           max: 12,
           divisions: 6,
           label: '${session.maskPadding.round()} px',
-          onChanged: session.setMaskPadding,
+          onChanged: (value) => session.setMaskPadding(value, commit: false),
+          onChangeEnd: (_) => session.commitMaskSettings(),
         ),
         const SizedBox(height: 4),
         if (session.maskStyle == MaskStyle.solid) ...[
@@ -59,7 +82,7 @@ class RedactionStyleControls extends StatelessWidget {
             runSpacing: 6,
             children: [
               ChoiceChip(
-                label: const Text('自适应'),
+                label: const Text('无痕自适应'),
                 selected: session.maskColorMode == MaskColorMode.adaptive,
                 onSelected: (_) =>
                     session.setMaskColorMode(MaskColorMode.adaptive),

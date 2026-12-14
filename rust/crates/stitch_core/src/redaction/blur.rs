@@ -5,7 +5,7 @@ use image::{imageops, RgbImage, Rgba, RgbaImage};
 use crate::image::{ImageInfo, PixelImage};
 
 const MIN_SIGMA: f32 = 1.0;
-const MAX_SIGMA: f32 = 16.0;
+const MAX_SIGMA: f32 = 32.0;
 pub(super) const BLUR_STRIP_ROWS: u32 = 64;
 const BYTE_BUFFERS: u64 = 2;
 const FLOAT_BUFFERS: u64 = 2;

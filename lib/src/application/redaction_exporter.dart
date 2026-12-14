@@ -50,6 +50,7 @@ class RedactionExporter implements RedactionEngine {
               'color': mask.color,
               'style': mask.style.name,
               'blur_strength': mask.blurStrength,
+              'pixel_size': mask.pixelSize,
               'adaptive': mask.colorMode == MaskColorMode.adaptive,
             },
         ],

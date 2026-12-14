@@ -27,8 +27,10 @@ class RedactionPage extends ConsumerStatefulWidget {
 }
 
 class _RedactionPageState extends ConsumerState<RedactionPage> {
-  var _mode = RedactionInteractionMode.normal;
+  var _mode = RedactionInteractionMode.selection;
+  var _showCandidateOutlines = false;
   var _styleExpanded = false;
+  var _comparingOriginal = false;
   var _delivering = false;
 
   @override
@@ -43,6 +45,13 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
         appBar: AppBar(
           title: const Text('自动打码'),
           actions: [
+            if (session.stage == RedactionStage.editing &&
+                session.masks.isNotEmpty)
+              _CompareOriginalButton(
+                active: _comparingOriginal,
+                onChanged: (active) =>
+                    setState(() => _comparingOriginal = active),
+              ),
             if (session.imagePath != null)
               IconButton(
                 tooltip: '重新选择图片',
@@ -120,16 +129,21 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
             adaptivePreviewing: session.adaptivePreviewing,
             adaptivePreviewError: session.adaptivePreviewError,
             mode: session.exporting ? RedactionInteractionMode.normal : _mode,
+            showCandidateOutlines: _showCandidateOutlines,
+            hideMasks: _comparingOriginal,
             onSelectCandidate: (id) => _handleCandidateTap(session, id),
+            onLongPressCandidate: (id) =>
+                _handleCandidateLongPress(session, id),
+            onRemoveManualMask: session.exporting ? null : session.removeMask,
             onAddManualRect: session.addManualRect,
           ),
         ),
-        if (session.analyzing) const LinearProgressIndicator(minHeight: 3),
-        if (session.adaptivePreviewing)
-          const LinearProgressIndicator(minHeight: 3),
+        if (session.analyzing || session.adaptivePreviewing)
+          const LinearProgressIndicator(minHeight: 2),
         RedactionWorkspacePanel(
           session: session,
           mode: _mode,
+          showCandidateOutlines: _showCandidateOutlines,
           styleExpanded: _styleExpanded,
           enabled:
               session.stage == RedactionStage.editing &&
@@ -137,6 +151,12 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
               !session.exporting,
           onOpenList: () => _openCandidateList(session),
           onModeChanged: (mode) => setState(() => _mode = mode),
+          onToggleOutlines: () => setState(() {
+            _showCandidateOutlines = !_showCandidateOutlines;
+            if (_showCandidateOutlines) {
+              _mode = RedactionInteractionMode.selection;
+            }
+          }),
           onToggleStyle: () => setState(() => _styleExpanded = !_styleExpanded),
         ),
       ],
@@ -150,8 +170,10 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
     );
     if (picked != null) {
       setState(() {
-        _mode = RedactionInteractionMode.normal;
+        _mode = RedactionInteractionMode.selection;
+        _showCandidateOutlines = false;
         _styleExpanded = false;
+        _comparingOriginal = false;
       });
       await session.importImage(picked.path);
     }
@@ -161,11 +183,20 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
     final index = session.candidates.indexWhere((item) => item.id == id);
     if (index < 0) return;
     final candidate = session.candidates[index];
-    if (candidate.kind == DetectionKind.textLine) {
-      unawaited(_openWordSelection(session, candidate));
+    if (candidate.kind == DetectionKind.textLine && candidate.groupId != null) {
+      session.toggleTextGroup(candidate.groupId!);
       return;
     }
     session.toggleCandidate(id);
+  }
+
+  void _handleCandidateLongPress(RedactionController session, String id) {
+    final index = session.candidates.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    final candidate = session.candidates[index];
+    if (candidate.kind == DetectionKind.textLine) {
+      unawaited(_openWordSelection(session, candidate));
+    }
   }
 
   Future<void> _openWordSelection(
@@ -180,7 +211,7 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
         )
         .toList();
     if (group.isEmpty) return;
-    final selectedIds = await showRedactionWordSelectionDialog(
+    final selectedIds = await showRedactionWordSelectionSheet(
       context: context,
       words: group,
     );
@@ -189,16 +220,16 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
       _showMessage('正在导出，请等待完成后修改遮罩');
       return;
     }
-    for (final word in group) {
-      final selected = selectedIds.contains(word.id);
-      if (word.selected != selected) session.toggleCandidate(word.id);
-    }
+    session.setCandidatesSelected({
+      for (final word in group) word.id: selectedIds.contains(word.id),
+    });
   }
 
   Future<void> _openCandidateList(RedactionController session) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      showDragHandle: true,
       builder: (_) => RedactionSelectionList(session: session),
     );
   }
@@ -263,6 +294,33 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+class _CompareOriginalButton extends StatelessWidget {
+  const _CompareOriginalButton({required this.active, required this.onChanged});
+
+  final bool active;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '按住对比原图',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => onChanged(true),
+        onTapUp: (_) => onChanged(false),
+        onTapCancel: () => onChanged(false),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Icon(
+            active ? Icons.visibility : Icons.visibility_outlined,
+            color: active ? Theme.of(context).colorScheme.primary : null,
+          ),
+        ),
+      ),
+    );
   }
 }
 

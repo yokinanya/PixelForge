@@ -164,10 +164,17 @@ val scrubReleaseFlutterPaths = tasks.register("pixelforgeScrubReleaseFlutterPath
                     offset += 1
                 }
             }
-            require(replacementCount > 0) {
+            val alreadyScrubbed = replacementCount == 0 &&
+                bytes.indices.any { start ->
+                    start <= bytes.size - replacement.size &&
+                        replacement.indices.all { i -> bytes[start + i] == replacement[i] }
+                }
+            require(replacementCount > 0 || alreadyScrubbed) {
                 "Flutter release binary has no absolute user path: $lib"
             }
-            lib.writeBytes(bytes)
+            if (replacementCount > 0) {
+                lib.writeBytes(bytes)
+            }
         }
     }
 }

@@ -11,23 +11,28 @@ class RedactionWorkspacePanel extends StatelessWidget {
     super.key,
     required this.session,
     required this.mode,
+    required this.showCandidateOutlines,
     required this.styleExpanded,
     required this.enabled,
     required this.onOpenList,
     required this.onModeChanged,
+    required this.onToggleOutlines,
     required this.onToggleStyle,
   });
 
   final RedactionController session;
   final RedactionInteractionMode mode;
+  final bool showCandidateOutlines;
   final bool styleExpanded;
   final bool enabled;
   final VoidCallback onOpenList;
   final ValueChanged<RedactionInteractionMode> onModeChanged;
+  final VoidCallback onToggleOutlines;
   final VoidCallback onToggleStyle;
 
   @override
   Widget build(BuildContext context) {
+    final freeBox = mode == RedactionInteractionMode.freeBox;
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(12, 8, 12, 12),
@@ -35,31 +40,54 @@ class RedactionWorkspacePanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(child: Text('已添加 ${session.masks.length} 个遮挡区域')),
-              _ToolIcon(
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: enabled ? onOpenList : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 6,
+                    ),
+                    child: Text(
+                      '已遮挡 ${session.masks.length} 处',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+              _ToolButton(
                 icon: Icons.checklist,
-                tooltip: '选择列表',
+                label: '列表',
                 enabled: enabled,
                 onPressed: onOpenList,
               ),
-              _ToolIcon(
+              const SizedBox(width: 6),
+              _ToolButton(
                 icon: Icons.select_all,
-                tooltip: '选择模式',
+                label: '识别框',
                 enabled: enabled,
-                selected: mode == RedactionInteractionMode.selection,
-                onPressed: () =>
-                    _toggleMode(RedactionInteractionMode.selection),
+                selected: showCandidateOutlines && !freeBox,
+                onPressed: onToggleOutlines,
               ),
-              _ToolIcon(
+              const SizedBox(width: 6),
+              _ToolButton(
                 icon: Icons.crop_free,
-                tooltip: '自由框选',
+                label: '框选',
                 enabled: enabled,
-                selected: mode == RedactionInteractionMode.freeBox,
-                onPressed: () => _toggleMode(RedactionInteractionMode.freeBox),
+                selected: freeBox,
+                onPressed: () => onModeChanged(
+                  freeBox
+                      ? RedactionInteractionMode.selection
+                      : RedactionInteractionMode.freeBox,
+                ),
               ),
-              _ToolIcon(
+              const SizedBox(width: 6),
+              _ToolButton(
                 icon: Icons.tune,
-                tooltip: styleExpanded ? '收起遮挡样式' : '展开遮挡样式',
+                label: '样式',
                 enabled: enabled,
                 selected: styleExpanded,
                 onPressed: onToggleStyle,
@@ -74,36 +102,59 @@ class RedactionWorkspacePanel extends StatelessWidget {
       ),
     );
   }
-
-  void _toggleMode(RedactionInteractionMode next) {
-    onModeChanged(mode == next ? RedactionInteractionMode.normal : next);
-  }
 }
 
-class _ToolIcon extends StatelessWidget {
-  const _ToolIcon({
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({
     required this.icon,
-    required this.tooltip,
+    required this.label,
     required this.enabled,
     required this.onPressed,
     this.selected = false,
   });
 
   final IconData icon;
-  final String tooltip;
+  final String label;
   final bool enabled;
   final bool selected;
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) => Tooltip(
-    message: tooltip,
-    child: IconButton.filledTonal(
-      onPressed: enabled ? onPressed : null,
-      isSelected: selected,
-      icon: Icon(icon),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final background = selected
+        ? scheme.primaryContainer
+        : scheme.surfaceContainerHigh;
+    final foreground = !enabled
+        ? scheme.onSurface.withValues(alpha: 0.38)
+        : selected
+        ? scheme.onPrimaryContainer
+        : scheme.onSurfaceVariant;
+    return Material(
+      color: background,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: enabled ? onPressed : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 18, color: foreground),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall?.copyWith(color: foreground),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 String redactionCandidateLabel(DetectionCandidate candidate) =>
@@ -115,9 +166,25 @@ String redactionCandidateLabel(DetectionCandidate candidate) =>
       DetectionKind.url => '网址',
       DetectionKind.ipAddress => 'IP 地址',
       DetectionKind.longNumber => '疑似编号',
+      DetectionKind.licensePlate => '车牌号',
       DetectionKind.qrCode => '二维码',
       DetectionKind.barcode => '条形码',
       DetectionKind.face => '人脸',
       DetectionKind.textLine =>
         candidate.text == null ? '文字' : '文字：${candidate.text}',
     };
+
+String redactionKindGroupLabel(DetectionKind kind) => switch (kind) {
+  DetectionKind.face => '人脸',
+  DetectionKind.qrCode => '二维码',
+  DetectionKind.barcode => '条形码',
+  DetectionKind.phone => '手机号',
+  DetectionKind.email => '邮箱',
+  DetectionKind.url => '网址',
+  DetectionKind.ipAddress => 'IP 地址',
+  DetectionKind.longNumber => '疑似编号',
+  DetectionKind.licensePlate => '车牌号',
+  DetectionKind.personName => '可能的姓名',
+  DetectionKind.address => '可能的地址',
+  DetectionKind.textLine => '已选文字',
+};
