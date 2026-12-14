@@ -56,6 +56,7 @@ fn main() {
     let config = ComposeConfig {
         format: ExportFormat::Png,
         scale_percent: 100,
+        output_width: None,
         seams,
         top_bars,
         bottom_bars,

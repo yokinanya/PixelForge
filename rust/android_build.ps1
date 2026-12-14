@@ -25,15 +25,20 @@ $builds = @{
     x86 = @{ Target = 'i686-linux-android'; Abi = 'x86'; Clang = 'i686-linux-android24-clang.cmd' }
 }
 
-$previousRustFlags = $env:RUSTFLAGS
-$remapPath = "--remap-path-prefix=$repoRoot=."
+$previousEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
 $userRoot = [Environment]::GetFolderPath('UserProfile')
-$remapUserPath = "--remap-path-prefix=$userRoot=.user"
-if ([string]::IsNullOrWhiteSpace($previousRustFlags)) {
-    $env:RUSTFLAGS = "$remapPath $remapUserPath"
-} else {
-    $env:RUSTFLAGS = "$previousRustFlags $remapPath $remapUserPath"
+$encodedSeparator = [char]0x1f
+$taskFlags = [System.Collections.Generic.List[string]]::new()
+if (-not [string]::IsNullOrEmpty($previousEncodedFlags)) {
+    $taskFlags.AddRange([string[]]($previousEncodedFlags -split $encodedSeparator))
+} elseif (-not [string]::IsNullOrWhiteSpace($env:RUSTFLAGS)) {
+    $taskFlags.AddRange([string[]]($env:RUSTFLAGS.Trim() -split '\s+'))
 }
+$taskFlags.Add("--remap-path-prefix=$userRoot=.user")
+$taskFlags.Add("--remap-path-prefix=$($userRoot.Replace('\', '/'))=.user")
+$taskFlags.Add("--remap-path-prefix=$repoRoot=.")
+$taskFlags.Add("--remap-path-prefix=$($repoRoot.Replace('\', '/'))=.")
+$env:CARGO_ENCODED_RUSTFLAGS = $taskFlags -join $encodedSeparator
 
 Push-Location $repoRoot
 try {
@@ -55,10 +60,10 @@ try {
     }
 }
 finally {
-    if ($null -eq $previousRustFlags) {
-        Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+    if ($null -eq $previousEncodedFlags) {
+        Remove-Item Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
     } else {
-        $env:RUSTFLAGS = $previousRustFlags
+        $env:CARGO_ENCODED_RUSTFLAGS = $previousEncodedFlags
     }
     Pop-Location
 }

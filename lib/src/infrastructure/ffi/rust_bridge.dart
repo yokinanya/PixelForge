@@ -14,6 +14,8 @@ import 'package:flutter/foundation.dart';
 
 import 'package:pixelforge/src/domain/models.dart';
 
+part 'rust_bridge_requests.dart';
+
 // 原生签名（NativeType）与 Dart 签名（int/void）分开声明。
 typedef _NativeAnalyzePair =
     Int32 Function(
@@ -35,6 +37,11 @@ typedef _DartCompose = int Function(Pointer<Utf8>, Pointer<Pointer<Utf8>>);
 
 typedef _NativeRedact = Int32 Function(Pointer<Utf8>, Pointer<Pointer<Utf8>>);
 typedef _DartRedact = int Function(Pointer<Utf8>, Pointer<Pointer<Utf8>>);
+
+typedef _NativeSampleMaskAverages =
+    Int32 Function(Pointer<Utf8>, Pointer<Pointer<Utf8>>);
+typedef _DartSampleMaskAverages =
+    int Function(Pointer<Utf8>, Pointer<Pointer<Utf8>>);
 
 typedef _NativeFreeString = Void Function(Pointer<Utf8>);
 typedef _DartFreeString = void Function(Pointer<Utf8>);
@@ -88,6 +95,10 @@ class RustBridge {
       .lookupFunction<_NativeCompose, _DartCompose>('stitch_compose');
   late final _DartRedact _redact = _lib
       .lookupFunction<_NativeRedact, _DartRedact>('stitch_redact');
+  late final _DartSampleMaskAverages _sampleMaskAverages = _lib
+      .lookupFunction<_NativeSampleMaskAverages, _DartSampleMaskAverages>(
+        'stitch_sample_mask_averages',
+      );
   late final _DartFreeString _freeString = _lib
       .lookupFunction<_NativeFreeString, _DartFreeString>('stitch_free_string');
 
@@ -158,7 +169,7 @@ class RustBridge {
     }
   }
 
-  /// Apply opaque redaction masks and return the output size.
+  /// Apply redaction masks and return the output size.
   Future<(int, int)> redact(RedactionRequest request) async {
     final payload = jsonEncode(request.toJson());
     final req = payload.toNativeUtf8();
@@ -170,6 +181,44 @@ class RustBridge {
     } finally {
       calloc.free(req);
     }
+  }
+
+  /// Return adaptive mask colors in request order as opaque ARGB values.
+  List<int> sampleMaskAverages(
+    String sourcePath, {
+    required List<Map<String, int>> masks,
+  }) {
+    final payload = jsonEncode({'source_path': sourcePath, 'masks': masks});
+    final request = payload.toNativeUtf8();
+    try {
+      final json = _callJson((out) => _sampleMaskAverages(request, out));
+      final decoded = jsonDecode(json);
+      final data = decoded['data'] as Map<String, dynamic>;
+      final colors = data['colors'] as List<dynamic>;
+      if (colors.length != masks.length) {
+        throw RustBridgeException(
+          '自适应遮罩颜色数量不匹配: ${colors.length}/${masks.length}',
+        );
+      }
+      return colors.map(_decodeMaskAverage).toList(growable: false);
+    } finally {
+      calloc.free(request);
+    }
+  }
+
+  int _decodeMaskAverage(Object? value) {
+    if (value is! List || value.length != 3) {
+      throw RustBridgeException('原生自适应遮罩颜色响应无效');
+    }
+    final rgb = value
+        .map((channel) {
+          if (channel is! num || channel < 0 || channel > 255) {
+            throw RustBridgeException('原生自适应遮罩颜色通道无效');
+          }
+          return channel.toInt();
+        })
+        .toList(growable: false);
+    return 0xFF000000 | (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
   }
 }
 
@@ -186,78 +235,6 @@ class RustBridgeException implements Exception {
 
   @override
   String toString() => message;
-}
-
-/// 合成导出请求（JSON 序列化）。
-class ComposeRequest {
-  ComposeRequest({
-    required this.paths,
-    required this.seams,
-    required this.topBars,
-    required this.bottomBars,
-    required this.lastBottomWhitespace,
-    required this.removeFirstStatusBar,
-    required this.trimLastBottomWhitespace,
-    required this.retainedBottomEdge,
-    required this.format,
-    required this.quality,
-    required this.scalePercent,
-    required this.outPath,
-  });
-
-  final List<String> paths;
-  final List<({int dx, int dy})> seams;
-  final List<int> topBars;
-  final List<int> bottomBars;
-  final int lastBottomWhitespace;
-  final bool removeFirstStatusBar;
-  final bool trimLastBottomWhitespace;
-  final int retainedBottomEdge;
-  final ExportFormat format;
-  final int quality;
-  final int scalePercent;
-  final String outPath;
-
-  Map<String, dynamic> toJson() => {
-    'paths': paths,
-    'seams': [
-      for (final s in seams) {'dx': s.dx, 'dy': s.dy},
-    ],
-    'top_bars': topBars,
-    'bottom_bars': bottomBars,
-    'last_bottom_whitespace': lastBottomWhitespace,
-    'remove_first_status_bar': removeFirstStatusBar,
-    'trim_last_bottom_whitespace': trimLastBottomWhitespace,
-    'retained_bottom_edge': retainedBottomEdge,
-    'format': format.rustName,
-    'quality': quality,
-    'scale_percent': scalePercent,
-    'out_path': outPath,
-  };
-}
-
-class RedactionRequest {
-  RedactionRequest({
-    required this.sourcePath,
-    required this.masks,
-    required this.format,
-    required this.quality,
-    required this.outPath,
-  });
-
-  final String sourcePath;
-  final List<Map<String, dynamic>> masks;
-  final ExportFormat format;
-  final int quality;
-  final String outPath;
-
-  Map<String, dynamic> toJson() => {
-    'source_path': sourcePath,
-    'masks': masks,
-    'format': format.rustName,
-    'quality': quality,
-    'out_path': outPath,
-  };
 }
 
 /// 在 isolate 中运行 FFI 调用，避免阻塞 UI 线程。
@@ -293,5 +270,17 @@ Future<(int, int)> runRedactionInIsolate(RedactionRequest request) {
       throw RustBridgeUnavailable();
     }
     return bridge.redact(request);
+  });
+}
+
+/// Sample adaptive mask colors away from the UI isolate.
+Future<List<int>> runSampleMaskAveragesInIsolate(
+  String sourcePath, {
+  required List<Map<String, int>> masks,
+}) {
+  return Isolate.run(() {
+    final bridge = RustBridge.instance();
+    if (bridge == null) throw RustBridgeUnavailable();
+    return bridge.sampleMaskAverages(sourcePath, masks: masks);
   });
 }

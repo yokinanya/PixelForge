@@ -960,6 +960,7 @@ name = "stitch_core"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "gif",
  "image",
  "jpeg-encoder",
  "png 0.17.16",

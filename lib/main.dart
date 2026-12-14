@@ -4,6 +4,7 @@ import 'package:pixelforge/src/app_brand.dart';
 import 'package:pixelforge/src/application/session_controller.dart';
 import 'package:pixelforge/src/application/session_provider.dart';
 import 'package:pixelforge/src/application/redaction_controller.dart';
+import 'package:pixelforge/src/application/redaction_exporter.dart';
 import 'package:pixelforge/src/application/redaction_provider.dart';
 import 'package:pixelforge/src/application/share_controller.dart';
 import 'package:pixelforge/src/application/share_provider.dart';
@@ -12,6 +13,9 @@ import 'package:pixelforge/src/application/theme_provider.dart';
 import 'package:pixelforge/src/application/watermark_controller.dart';
 import 'package:pixelforge/src/application/watermark_provider.dart';
 import 'package:pixelforge/src/features/home/home_page.dart';
+import 'package:pixelforge/src/infrastructure/ffi/rust_bridge.dart';
+import 'package:pixelforge/src/infrastructure/ffi/native_stitch_engine.dart';
+import 'package:pixelforge/src/infrastructure/redaction/redaction_detector.dart';
 import 'package:pixelforge/src/infrastructure/storage/redaction_store.dart';
 import 'package:pixelforge/src/infrastructure/storage/temp_store.dart';
 import 'package:pixelforge/src/infrastructure/storage/watermark_store.dart';
@@ -26,10 +30,18 @@ Future<void> main() async {
   // 初始化会话存储与控制器。
   final store = await TempStore.instance();
   await store.clear();
-  final session = SessionController(store: store);
+  final nativeBridge = RustBridge.instance();
+  final session = SessionController(
+    store: store,
+    engine: NativeStitchEngine(nativeBridge),
+  );
   final redactionStore = await RedactionStore.instance();
   await redactionStore.clear();
-  final redaction = RedactionController(store: redactionStore);
+  final redaction = RedactionController(
+    store: redactionStore,
+    detector: const MethodChannelRedactionDetector(),
+    engine: RedactionExporter(nativeBridge),
+  );
   final watermarkStore = await WatermarkStore.instance();
   await watermarkStore.clear();
   final watermark = WatermarkController(store: watermarkStore);

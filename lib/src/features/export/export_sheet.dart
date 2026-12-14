@@ -60,11 +60,15 @@ class _ExportSheetState extends State<ExportSheet> {
     _quality = imageJpegQualityOptions.containsKey(settings.jpegQuality)
         ? settings.jpegQuality
         : 95;
-    _scaleChoice = switch (settings.scalePercent) {
-      100 || 90 || 75 => settings.scalePercent,
-      _ => _customScale,
-    };
-    final customWidth = (_originalWidth * settings.scalePercent / 100).round();
+    _scaleChoice = settings.outputWidth != null
+        ? _customScale
+        : switch (settings.scalePercent) {
+            100 || 90 || 75 => settings.scalePercent,
+            _ => _customScale,
+          };
+    final customWidth =
+        settings.outputWidth ??
+        (_originalWidth * settings.scalePercent / 100).round();
     _customWidthController = TextEditingController(
       text: customWidth.toString(),
     );
@@ -100,6 +104,13 @@ class _ExportSheetState extends State<ExportSheet> {
                 enabled: !_saving,
                 onChanged: (format) => setState(() => _format = format),
               ),
+              const SizedBox(height: 4),
+              Text(
+                '动画图片按静态预览导出',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
               const SizedBox(height: 12),
               _sectionLabel('导出尺寸', theme),
               Wrap(
@@ -130,6 +141,13 @@ class _ExportSheetState extends State<ExportSheet> {
                   quality: _quality,
                   enabled: !_saving,
                   onChanged: (quality) => setState(() => _quality = quality),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '透明区域会合成为白色',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
               const SizedBox(height: 12),
@@ -205,8 +223,10 @@ class _ExportSheetState extends State<ExportSheet> {
           }),
   );
 
-  int? _resolveScalePercent() {
-    if (_scaleChoice != _customScale) return _scaleChoice;
+  ({int scalePercent, int? outputWidth})? _resolveDimensions() {
+    if (_scaleChoice != _customScale) {
+      return (scalePercent: _scaleChoice, outputWidth: null);
+    }
     final width = int.tryParse(_customWidthController.text.trim());
     if (width == null || width <= 0) {
       _errorText = '请输入有效的图片宽度';
@@ -216,7 +236,7 @@ class _ExportSheetState extends State<ExportSheet> {
       _errorText = '自定义宽度不能大于原图宽度';
       return null;
     }
-    return (width * 100 / _originalWidth).round().clamp(1, 100).toInt();
+    return (scalePercent: 100, outputWidth: width);
   }
 
   String? _resolveFileName() {
@@ -237,9 +257,9 @@ class _ExportSheetState extends State<ExportSheet> {
   Future<void> _share() => _prepare(ExportAction.share);
 
   Future<void> _prepare(ExportAction action) async {
-    final scalePercent = _resolveScalePercent();
+    final dimensions = _resolveDimensions();
     final fileName = _resolveFileName();
-    if (scalePercent == null || fileName == null) {
+    if (dimensions == null || fileName == null) {
       setState(() {});
       return;
     }
@@ -248,7 +268,8 @@ class _ExportSheetState extends State<ExportSheet> {
       widget.session.applyExportSettings(
         format: _format,
         jpegQuality: _quality,
-        scalePercent: scalePercent,
+        scalePercent: dimensions.scalePercent,
+        outputWidth: dimensions.outputWidth,
         removeStatusBar: widget.session.exportSettings.removeStatusBar,
         trimBottomWhitespace:
             widget.session.exportSettings.trimBottomWhitespace,

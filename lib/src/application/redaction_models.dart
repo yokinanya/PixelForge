@@ -27,12 +27,17 @@ enum MaskStyle { solid, blur }
 
 enum MaskColorMode { adaptive, fixed }
 
+const minMaskBlurStrength = 1.0;
+const maxMaskBlurStrength = 16.0;
+const defaultMaskBlurStrength = 8.0;
+
 class MaskStyleSettings {
   const MaskStyleSettings({
     required this.style,
     required this.colorMode,
     required this.color,
     required this.padding,
+    this.blurStrength = defaultMaskBlurStrength,
   });
 
   static const defaultSettings = MaskStyleSettings(
@@ -46,17 +51,20 @@ class MaskStyleSettings {
   final MaskColorMode colorMode;
   final int color;
   final double padding;
+  final double blurStrength;
 
   MaskStyleSettings copyWith({
     MaskStyle? style,
     MaskColorMode? colorMode,
     int? color,
     double? padding,
+    double? blurStrength,
   }) => MaskStyleSettings(
     style: style ?? this.style,
     colorMode: colorMode ?? this.colorMode,
     color: color ?? this.color,
     padding: padding ?? this.padding,
+    blurStrength: blurStrength ?? this.blurStrength,
   );
 }
 
@@ -123,6 +131,30 @@ class PixelRect {
     'h': height.round(),
   };
 
+  PixelRect toEnclosingPixelRect() {
+    final bounds = normalized();
+    final x = bounds.left.floor();
+    final y = bounds.top.floor();
+    final right = bounds.right.ceil();
+    final bottom = bounds.bottom.ceil();
+    return PixelRect(
+      left: x.toDouble(),
+      top: y.toDouble(),
+      right: right.toDouble(),
+      bottom: bottom.toDouble(),
+    );
+  }
+
+  Map<String, int> toEnclosingPixelBounds() {
+    final bounds = toEnclosingPixelRect();
+    return {
+      'x': bounds.left.toInt(),
+      'y': bounds.top.toInt(),
+      'w': bounds.width.toInt(),
+      'h': bounds.height.toInt(),
+    };
+  }
+
   factory PixelRect.fromJson(Map<String, dynamic> json) {
     final x = (json['x'] as num).toDouble();
     final y = (json['y'] as num).toDouble();
@@ -172,6 +204,7 @@ class DetectionCandidate {
     style: settings.style,
     colorMode: settings.colorMode,
     color: settings.color,
+    blurStrength: settings.blurStrength,
   );
 }
 
@@ -184,6 +217,7 @@ class MaskRegion {
     required this.style,
     required this.colorMode,
     required this.color,
+    required this.blurStrength,
   });
 
   final String id;
@@ -193,6 +227,7 @@ class MaskRegion {
   final MaskStyle style;
   final MaskColorMode colorMode;
   final int color;
+  final double blurStrength;
 
   MaskRegion copyWith({
     PixelRect? rect,
@@ -200,6 +235,7 @@ class MaskRegion {
     MaskStyle? style,
     MaskColorMode? colorMode,
     int? color,
+    double? blurStrength,
   }) => MaskRegion(
     id: id,
     rect: rect ?? this.rect,
@@ -208,6 +244,7 @@ class MaskRegion {
     style: style ?? this.style,
     colorMode: colorMode ?? this.colorMode,
     color: color ?? this.color,
+    blurStrength: blurStrength ?? this.blurStrength,
   );
 
   Map<String, dynamic> toJson() => {
@@ -215,6 +252,7 @@ class MaskRegion {
     'rect': rect.toJson(),
     'source': source.name,
     'style': style.name,
+    'blur_strength': blurStrength,
     'adaptive': colorMode == MaskColorMode.adaptive,
     'color': color,
   };

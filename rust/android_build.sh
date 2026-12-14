@@ -13,18 +13,31 @@ cd "$(dirname "$0")/.."
 
 REMAP_ROOT="$(pwd -P)"
 USER_ROOT="$(cd ~ && pwd -P)"
-if [[ -n "${RUSTFLAGS:-}" ]]; then
-  RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$REMAP_ROOT=. --remap-path-prefix=$USER_ROOT=.user"
-else
-  RUSTFLAGS="--remap-path-prefix=$REMAP_ROOT=. --remap-path-prefix=$USER_ROOT=.user"
-fi
-export RUSTFLAGS
-
-NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK:-}}"
 WINDOWS_HOST=0
 case "${OSTYPE:-}" in
   msys*|mingw*|cygwin*) WINDOWS_HOST=1 ;;
 esac
+
+ENCODED_FLAGS="${CARGO_ENCODED_RUSTFLAGS:-}"
+append_flag() {
+  if [[ -n "$ENCODED_FLAGS" ]]; then ENCODED_FLAGS+=$'\x1f'; fi
+  ENCODED_FLAGS+="$1"
+}
+if [[ -z "$ENCODED_FLAGS" && -n "${RUSTFLAGS:-}" ]]; then
+  read -r -a EXISTING_FLAGS <<< "$RUSTFLAGS"
+  for flag in "${EXISTING_FLAGS[@]}"; do append_flag "$flag"; done
+fi
+append_flag "--remap-path-prefix=$USER_ROOT=.user"
+append_flag "--remap-path-prefix=$REMAP_ROOT=."
+if [[ "$WINDOWS_HOST" -eq 1 ]] && command -v cygpath >/dev/null 2>&1; then
+  append_flag "--remap-path-prefix=$(cygpath -w "$USER_ROOT")=.user"
+  append_flag "--remap-path-prefix=$(cygpath -m "$USER_ROOT")=.user"
+  append_flag "--remap-path-prefix=$(cygpath -w "$REMAP_ROOT")=."
+  append_flag "--remap-path-prefix=$(cygpath -m "$REMAP_ROOT")=."
+fi
+export CARGO_ENCODED_RUSTFLAGS="$ENCODED_FLAGS"
+
+NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK:-}}"
 if [[ -n "$NDK" && "$WINDOWS_HOST" -eq 1 ]] && command -v cygpath >/dev/null 2>&1; then
   NDK="$(cygpath -u "$NDK")"
 fi

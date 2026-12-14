@@ -31,6 +31,17 @@ class RedactionStyleControls extends StatelessWidget {
             ),
           ],
         ),
+        if (session.maskStyle == MaskStyle.blur) ...[
+          Text('模糊程度 ${session.maskBlurStrength.toStringAsFixed(1)}'),
+          Slider(
+            value: session.maskBlurStrength,
+            min: minMaskBlurStrength,
+            max: maxMaskBlurStrength,
+            divisions: 15,
+            label: session.maskBlurStrength.toStringAsFixed(1),
+            onChanged: session.setMaskBlurStrength,
+          ),
+        ],
         const SizedBox(height: 8),
         Text('遮罩边缘扩展 ${session.maskPadding.round()} px'),
         Slider(

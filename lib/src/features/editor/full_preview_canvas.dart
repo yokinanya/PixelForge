@@ -1,16 +1,14 @@
 /// 结果页使用的完整长图预览。
 library;
 
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:pixelforge/src/application/session_controller.dart';
 import 'package:pixelforge/src/domain/models.dart';
+import 'package:pixelforge/src/features/common/static_image_file.dart';
 
-const _maxPreviewDecodeWidth = 4096;
-
-class FullPreviewCanvas extends StatelessWidget {
+class FullPreviewCanvas extends StatefulWidget {
   const FullPreviewCanvas({
     super.key,
     required this.path,
@@ -27,9 +25,57 @@ class FullPreviewCanvas extends StatelessWidget {
   final ValueChanged<int> onSelectPair;
 
   @override
+  State<FullPreviewCanvas> createState() => _FullPreviewCanvasState();
+}
+
+class _FullPreviewCanvasState extends State<FullPreviewCanvas> {
+  final _transformationController = TransformationController();
+  var _decodeScaleBucket = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _transformationController.addListener(_updateDecodeScale);
+  }
+
+  @override
+  void didUpdateWidget(covariant FullPreviewCanvas oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path == widget.path &&
+        oldWidget.size.width == widget.size.width &&
+        oldWidget.size.height == widget.size.height) {
+      return;
+    }
+    _decodeScaleBucket = 1;
+    _transformationController.value = Matrix4.identity();
+  }
+
+  @override
+  void dispose() {
+    _transformationController
+      ..removeListener(_updateDecodeScale)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _updateDecodeScale() {
+    final scale = _transformationController.value.getMaxScaleOnAxis();
+    final next = scale >= 5
+        ? 6
+        : scale >= 3
+        ? 4
+        : scale >= 1.5
+        ? 2
+        : 1;
+    if (next == _decodeScaleBucket) return;
+    setState(() => _decodeScaleBucket = next);
+  }
+
+  @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
+        final size = widget.size;
         final viewportW = constraints.maxWidth;
         final viewportH = constraints.maxHeight;
         final scale = math.min(viewportW / size.width, viewportH / size.height);
@@ -37,7 +83,14 @@ class FullPreviewCanvas extends StatelessWidget {
         final imageH = size.height * scale;
         final imageLeft = (viewportW - imageW) / 2;
         final imageTop = (viewportH - imageH) / 2;
-        final offsets = session.previewSeamOffsets;
+        final offsets = widget.session.previewSeamOffsets;
+        final cacheWidth =
+            (imageW *
+                    MediaQuery.devicePixelRatioOf(context) *
+                    _decodeScaleBucket)
+                .ceil()
+                .clamp(1, size.width)
+                .toInt();
         final canvas = SizedBox(
           width: viewportW,
           height: viewportH,
@@ -48,15 +101,12 @@ class FullPreviewCanvas extends StatelessWidget {
                 top: imageTop,
                 width: imageW,
                 height: imageH,
-                child: Image.file(
-                  File(path),
+                child: StaticImageFile(
+                  path: widget.path,
                   fit: BoxFit.fill,
-                  cacheWidth: (imageW * MediaQuery.devicePixelRatioOf(context))
-                      .ceil()
-                      .clamp(1, _maxPreviewDecodeWidth)
-                      .toInt(),
+                  cacheWidth: cacheWidth,
                   filterQuality: FilterQuality.medium,
-                  errorBuilder: (_, _, error) => PreviewMessage(
+                  errorBuilder: (_, error, _) => PreviewMessage(
                     icon: Icons.broken_image_outlined,
                     text: '预览文件无法读取：$error',
                   ),
@@ -80,6 +130,7 @@ class FullPreviewCanvas extends StatelessWidget {
             minScale: 1,
             maxScale: 6,
             boundaryMargin: const EdgeInsets.all(80),
+            transformationController: _transformationController,
             child: canvas,
           ),
         );
@@ -94,7 +145,7 @@ class FullPreviewCanvas extends StatelessWidget {
     required double width,
     required double height,
   }) {
-    final active = selectedPair == pairIndex;
+    final active = widget.selectedPair == pairIndex;
     final scheme = Theme.of(context).colorScheme;
     final lineColor = active ? scheme.primary : scheme.outlineVariant;
     final labelColor = active ? scheme.primary : scheme.surfaceContainerHighest;
@@ -107,7 +158,9 @@ class FullPreviewCanvas extends StatelessWidget {
       height: 44,
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
-        onTap: () => onSelectPair(pairIndex),
+        onTap: widget.session.exporting
+            ? null
+            : () => widget.onSelectPair(pairIndex),
         child: Stack(
           children: [
             Positioned(

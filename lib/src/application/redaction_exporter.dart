@@ -5,11 +5,32 @@ import 'package:pixelforge/src/application/redaction_models.dart';
 import 'package:pixelforge/src/domain/models.dart';
 import 'package:pixelforge/src/infrastructure/ffi/rust_bridge.dart';
 
-class RedactionExporter {
+abstract interface class RedactionEngine {
+  bool get available;
+
+  Future<void> export({
+    required String sourcePath,
+    required List<MaskRegion> masks,
+    required ExportFormat format,
+    required int quality,
+    required String outPath,
+  });
+
+  Future<List<int>> sampleMaskAverages(
+    String sourcePath, {
+    required List<Map<String, int>> masks,
+  });
+}
+
+class RedactionExporter implements RedactionEngine {
   const RedactionExporter(this.bridge);
 
   final RustBridge? bridge;
 
+  @override
+  bool get available => bridge != null;
+
+  @override
   Future<void> export({
     required String sourcePath,
     required List<MaskRegion> masks,
@@ -25,9 +46,10 @@ class RedactionExporter {
         masks: [
           for (final mask in masks)
             {
-              ...mask.rect.toJson(),
+              ...mask.rect.toEnclosingPixelBounds(),
               'color': mask.color,
               'style': mask.style.name,
+              'blur_strength': mask.blurStrength,
               'adaptive': mask.colorMode == MaskColorMode.adaptive,
             },
         ],
@@ -36,5 +58,14 @@ class RedactionExporter {
         outPath: outPath,
       ),
     );
+  }
+
+  @override
+  Future<List<int>> sampleMaskAverages(
+    String sourcePath, {
+    required List<Map<String, int>> masks,
+  }) {
+    if (!available) throw RustBridgeUnavailable();
+    return runSampleMaskAveragesInIsolate(sourcePath, masks: masks);
   }
 }

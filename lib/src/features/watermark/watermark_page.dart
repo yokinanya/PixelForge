@@ -2,7 +2,6 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:pixelforge/src/application/watermark_controller.dart';
 import 'package:pixelforge/src/application/watermark_provider.dart';
 import 'package:pixelforge/src/domain/models.dart';
+import 'package:pixelforge/src/features/common/static_image_file.dart';
 import 'package:pixelforge/src/features/export/image_export_sheet.dart';
 import 'package:pixelforge/src/features/watermark/watermark_painter.dart';
 import 'package:pixelforge/src/infrastructure/storage/public_media_store.dart';
@@ -250,14 +250,22 @@ class _WatermarkPreview extends StatelessWidget {
                 fit: StackFit.expand,
                 clipBehavior: Clip.hardEdge,
                 children: [
-                  Image.file(
-                    File(path),
+                  StaticImageFile(
+                    path: path,
                     fit: BoxFit.fill,
                     cacheWidth: imageSize.width.clamp(1, 1024).toInt(),
                     filterQuality: FilterQuality.low,
                   ),
                   IgnorePointer(
-                    child: CustomPaint(painter: WatermarkPainter(text)),
+                    child: CustomPaint(
+                      painter: WatermarkPainter(
+                        text,
+                        Size(
+                          imageSize.width.toDouble(),
+                          imageSize.height.toDouble(),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),

@@ -43,14 +43,23 @@ void paintWatermark(Canvas canvas, Size size, String text) {
 }
 
 class WatermarkPainter extends CustomPainter {
-  const WatermarkPainter(this.text);
+  const WatermarkPainter(this.text, this.sourceSize);
 
   final String text;
+  final Size sourceSize;
 
   @override
-  void paint(Canvas canvas, Size size) => paintWatermark(canvas, size, text);
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(
+      size.width / sourceSize.width,
+      size.height / sourceSize.height,
+    );
+    paintWatermark(canvas, sourceSize, text);
+    canvas.restore();
+  }
 
   @override
   bool shouldRepaint(covariant WatermarkPainter oldDelegate) =>
-      oldDelegate.text != text;
+      oldDelegate.text != text || oldDelegate.sourceSize != sourceSize;
 }

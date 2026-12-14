@@ -130,6 +130,59 @@ dependencies {
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
 }
 
+val scrubReleaseFlutterPaths = tasks.register("pixelforgeScrubReleaseFlutterPaths") {
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+    doLast {
+        val prefix = "file:///C:/Users/".toByteArray(Charsets.UTF_8)
+        val replacement = "file:///.user/".toByteArray(Charsets.UTF_8)
+        val flutterReleaseDir = layout.buildDirectory.dir("intermediates/flutter/release").get().asFile
+        val libs = flutterReleaseDir.listFiles()
+            .orEmpty()
+            .filter { it.isDirectory && it.resolve("app.so").isFile }
+            .map { it.resolve("app.so") }
+        require(libs.isNotEmpty()) {
+            "No Flutter release app.so files found in $flutterReleaseDir"
+        }
+        libs.forEach { lib ->
+            val bytes = lib.readBytes()
+            var replacementCount = 0
+            var offset = 0
+            while (offset <= bytes.size - prefix.size) {
+                var matches = true
+                for (index in prefix.indices) {
+                    if (bytes[offset + index] != prefix[index]) {
+                        matches = false
+                        break
+                    }
+                }
+                if (matches) {
+                    replacement.copyInto(bytes, offset)
+                    replacementCount += 1
+                    offset += prefix.size
+                } else {
+                    offset += 1
+                }
+            }
+            require(replacementCount > 0) {
+                "Flutter release binary has no absolute user path: $lib"
+            }
+            lib.writeBytes(bytes)
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name.startsWith("mergeReleaseNativeLibs") ||
+        name.startsWith("stripReleaseDebugSymbols") ||
+        name.startsWith("packageRelease")
+    ) {
+        dependsOn(scrubReleaseFlutterPaths)
+        outputs.upToDateWhen { false }
+    }
+}
+
+
 val cleanDebugSplitApks = tasks.register("pixelforgeCleanDebugSplitApks") {
     onlyIf { pixelforgeAbi == null && !pixelforgeFlutterSplitPerAbi }
     doLast {

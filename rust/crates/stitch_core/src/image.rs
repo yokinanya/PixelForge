@@ -6,12 +6,20 @@
 //! original images stay on disk and are only decoded lazily during export.
 
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage, RgbaImage};
 
 use crate::error::{StitchError, StitchResult};
 
+mod animation;
+mod pixels;
+mod png_orientation;
+
+use animation::{decode_gif_first_frame, decode_png_oriented, decode_webp_first_frame};
+pub(crate) use pixels::PixelImage;
+
 const MAX_DECODED_IMAGE_BYTES: u64 = 96 * 1024 * 1024;
 const RGB_BYTES_PER_PIXEL: u64 = 3;
+const RGBA_BYTES_PER_PIXEL: u64 = 4;
 
 /// A grayscale image with a fixed max side used for analysis.
 ///
@@ -85,6 +93,7 @@ pub struct ImageInfo {
     pub width: u32,
     pub height: u32,
     pub format: ImageFormat,
+    pub has_alpha: bool,
 }
 
 /// Load metadata only (cheap, used by the session model).
@@ -102,18 +111,21 @@ pub fn load_info(path: &std::path::Path) -> StitchResult<ImageInfo> {
     let orientation = decoder
         .orientation()
         .map_err(|e| StitchError::Decode(e.to_string()))?;
+    let orientation = if format == ImageFormat::Png && orientation == Orientation::NoTransforms {
+        png_orientation::read_orientation(path)?.unwrap_or(orientation)
+    } else {
+        orientation
+    };
     ensure_decode_budget(path, decoder.total_bytes())?;
     let dims = oriented_dimensions(decoder.dimensions(), orientation);
+    let has_alpha = decoder.color_type().has_alpha()
+        || (format == ImageFormat::WebP && animation::webp_has_animation(path)?);
     Ok(ImageInfo {
         width: dims.0,
         height: dims.1,
         format,
+        has_alpha,
     })
-}
-
-/// Number of bytes required to hold the decoded image in RGBA.
-pub fn rgba_size(info: &ImageInfo) -> u64 {
-    (info.width as u64) * (info.height as u64) * 4
 }
 
 /// Number of bytes required to hold the decoded image in RGB8.
@@ -121,6 +133,13 @@ pub fn rgb_size(info: &ImageInfo) -> u64 {
     (info.width as u64)
         .saturating_mul(info.height as u64)
         .saturating_mul(RGB_BYTES_PER_PIXEL)
+}
+
+/// Number of bytes required to hold the oriented image in RGBA8.
+pub fn rgba_size(info: &ImageInfo) -> u64 {
+    (info.width as u64)
+        .saturating_mul(info.height as u64)
+        .saturating_mul(RGBA_BYTES_PER_PIXEL)
 }
 
 /// Decode an image, orient it upright (EXIF) and convert to grayscale.
@@ -207,11 +226,51 @@ pub fn gradient_of(rgb: &RgbImage) -> GradientImage {
 
 /// Decode a full RGB image (used by fixed-element analysis and export).
 pub fn load_rgb(path: &std::path::Path) -> StitchResult<RgbImage> {
-    let img = decode_oriented(path)?;
-    match img {
+    match decode_oriented(path)? {
         DynamicImage::ImageRgb8(rgb) => Ok(rgb),
         other => Ok(other.into_rgb8()),
     }
+}
+
+/// Decode a full RGBA image, preserving alpha and applying image orientation.
+pub fn load_rgba(path: &std::path::Path) -> StitchResult<RgbaImage> {
+    let img = decode_oriented(path)?;
+    match img {
+        DynamicImage::ImageRgba8(rgba) => Ok(rgba),
+        other => Ok(other.into_rgba8()),
+    }
+}
+
+/// Composite straight-alpha RGBA pixels over white for JPEG output.
+pub fn flatten_rgba_to_rgb_white(rgba: &RgbaImage) -> RgbImage {
+    let bytes = flatten_rgba_row_to_rgb_white(rgba.as_raw())
+        .expect("RgbaImage storage always contains complete pixels");
+    RgbImage::from_raw(rgba.width(), rgba.height(), bytes)
+        .expect("flattened RGBA dimensions match RGB byte length")
+}
+
+/// Composite a packed RGBA row over white, returning packed RGB bytes.
+pub fn flatten_rgba_row_to_rgb_white(row: &[u8]) -> StitchResult<Vec<u8>> {
+    let rgba_bytes_per_pixel = RGBA_BYTES_PER_PIXEL as usize;
+    let rgb_bytes_per_pixel = RGB_BYTES_PER_PIXEL as usize;
+    if row.len() % rgba_bytes_per_pixel != 0 {
+        return Err(StitchError::Export(
+            "RGBA 行字节数不是完整像素的倍数".into(),
+        ));
+    }
+    let mut rgb = Vec::with_capacity(row.len() / rgba_bytes_per_pixel * rgb_bytes_per_pixel);
+    for pixel in row.chunks_exact(rgba_bytes_per_pixel) {
+        let alpha = u32::from(pixel[rgb_bytes_per_pixel]);
+        for channel in &pixel[..rgb_bytes_per_pixel] {
+            rgb.push(
+                ((u32::from(*channel) * alpha
+                    + 255 * (u32::from(u8::MAX) - alpha)
+                    + u32::from(u8::MAX) / 2)
+                    / u32::from(u8::MAX)) as u8,
+            );
+        }
+    }
+    Ok(rgb)
 }
 
 fn decode_oriented(path: &std::path::Path) -> StitchResult<DynamicImage> {
@@ -219,6 +278,18 @@ fn decode_oriented(path: &std::path::Path) -> StitchResult<DynamicImage> {
         .map_err(|e| StitchError::Decode(e.to_string()))?
         .with_guessed_format()
         .map_err(|e| StitchError::Decode(e.to_string()))?;
+    let format = reader
+        .format()
+        .ok_or_else(|| StitchError::Decode(format!("无法识别格式: {}", path.display())))?;
+    if format == ImageFormat::Png {
+        return decode_png_oriented(path);
+    }
+    if format == ImageFormat::Gif {
+        return decode_gif_first_frame(path);
+    }
+    if format == ImageFormat::WebP {
+        return decode_webp_first_frame(path);
+    }
     let mut decoder = reader
         .into_decoder()
         .map_err(|e| StitchError::Decode(e.to_string()))?;
@@ -259,144 +330,5 @@ fn ensure_decode_budget(path: &std::path::Path, bytes: u64) -> StitchResult<()> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_luma() -> LumaImage {
-        // 4x4 checker-ish pattern with a strong vertical edge.
-        let data = vec![
-            10, 10, 200, 200, //
-            10, 10, 200, 200, //
-            10, 10, 200, 200, //
-            10, 10, 200, 200, //
-        ];
-        LumaImage::new(4, 4, data).unwrap()
-    }
-
-    #[test]
-    fn luma_get_bounds_check() {
-        let l = test_luma();
-        assert_eq!(l.get(0, 0), Some(10));
-        assert_eq!(l.get(3, 3), Some(200));
-        assert_eq!(l.get(4, 0), None);
-        assert_eq!(l.get(0, 4), None);
-    }
-
-    #[test]
-    fn luma_size_mismatch_rejected() {
-        assert!(LumaImage::new(4, 4, vec![0u8; 15]).is_err());
-    }
-
-    #[test]
-    fn downsample_averages() {
-        let l = test_luma();
-        let d = downsample(&l, 2);
-        assert_eq!((d.width, d.height), (2, 2));
-        // Each 2x2 block: (10+10+10+10)/4 = 10, (200+200+200+200)/4 = 200.
-        assert_eq!(d.get(0, 0), Some(10));
-        assert_eq!(d.get(1, 0), Some(200));
-        assert_eq!(d.get(0, 1), Some(10));
-        assert_eq!(d.get(1, 1), Some(200));
-    }
-
-    #[test]
-    fn downsample_rounds_up() {
-        let l = LumaImage::new(5, 5, vec![0u8; 25]).unwrap();
-        let d = downsample(&l, 2);
-        assert_eq!((d.width, d.height), (3, 3));
-    }
-
-    #[test]
-    fn sobel_detects_vertical_edge() {
-        // 8x8: left half 10, right half 200 -> vertical edge at x=4.
-        let mut data = vec![0u8; 64];
-        for y in 0..8 {
-            for x in 0..8 {
-                data[y * 8 + x] = if x < 4 { 10 } else { 200 };
-            }
-        }
-        let l = LumaImage::new(8, 8, data).unwrap();
-        let g = sobel(&l);
-        // At the vertical edge (x=4), magnitude should be high.
-        let mag = g.get(4, 4).unwrap();
-        assert!(mag > 100, "edge magnitude was {mag}");
-        // Interior flat region (away from the edge) is ~0.
-        let flat = g.get(1, 4).unwrap();
-        assert!(flat < 10, "flat magnitude was {flat}");
-    }
-
-    #[test]
-    fn luma_from_rgb_matches_bt601() {
-        let rgb = RgbImage::from_fn(1, 1, |_, _| image::Rgb([255, 0, 0]));
-        let l = luma_from_rgb(&rgb);
-        assert_eq!(l.get(0, 0), Some(76)); // 0.299 * 255 ≈ 76
-    }
-
-    #[test]
-    fn exif_rotation_is_applied_to_metadata_and_pixels() {
-        let path =
-            std::env::temp_dir().join(format!("stitch_exif_{}_rotate.jpg", std::process::id()));
-        let image = RgbImage::from_fn(3, 2, |x, y| image::Rgb([x as u8, y as u8, 0]));
-        let mut jpeg = Vec::new();
-        jpeg_encoder::Encoder::new(&mut jpeg, 100)
-            .encode(
-                image.as_raw(),
-                image.width() as u16,
-                image.height() as u16,
-                jpeg_encoder::ColorType::Rgb,
-            )
-            .unwrap();
-        let mut bytes = vec![0xFF, 0xD8];
-        bytes.extend_from_slice(&exif_orientation_segment(6));
-        bytes.extend_from_slice(&jpeg[2..]);
-        std::fs::write(&path, bytes).unwrap();
-
-        let info = load_info(&path).unwrap();
-        assert_eq!((info.width, info.height), (2, 3));
-        assert_eq!(load_rgb(&path).unwrap().dimensions(), (2, 3));
-        let luma = load_luma(&path).unwrap();
-        assert_eq!((luma.width, luma.height), (2, 3));
-        std::fs::remove_file(path).ok();
-    }
-
-    fn exif_orientation_segment(orientation: u16) -> Vec<u8> {
-        let exif = [
-            b'E',
-            b'x',
-            b'i',
-            b'f',
-            0,
-            0,
-            b'I',
-            b'I',
-            42,
-            0,
-            8,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0x12,
-            0x01,
-            3,
-            0,
-            1,
-            0,
-            0,
-            0,
-            orientation as u8,
-            (orientation >> 8) as u8,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ];
-        let length = (exif.len() + 2) as u16;
-        let mut segment = vec![0xFF, 0xE1, (length >> 8) as u8, length as u8];
-        segment.extend_from_slice(&exif);
-        segment
-    }
-}
+#[path = "image/tests.rs"]
+mod tests;

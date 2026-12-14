@@ -58,6 +58,7 @@ class _SeamEditPageState extends ConsumerState<SeamEditPage> {
             top: top,
             bottom: bottom,
             dx: seam.dx,
+            enabled: !widget.session.exporting,
             topCut: _draftTopCut,
             bottomCut: _draftBottomCut,
             onTopCutChanged: (value) => setState(() => _draftTopCut = value),
@@ -73,13 +74,15 @@ class _SeamEditPageState extends ConsumerState<SeamEditPage> {
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
-            onPressed: () {
-              widget.session.resetSeam(widget.pairIndex);
-              setState(() {
-                _draftTopCut = seam.analysis.dy + seam.automaticBottomCut;
-                _draftBottomCut = seam.automaticBottomCut;
-              });
-            },
+            onPressed: widget.session.exporting
+                ? null
+                : () {
+                    widget.session.resetSeam(widget.pairIndex);
+                    setState(() {
+                      _draftTopCut = seam.analysis.dy + seam.automaticBottomCut;
+                      _draftBottomCut = seam.automaticBottomCut;
+                    });
+                  },
             icon: const Icon(Icons.refresh),
             label: const Text('恢复自动匹配'),
           ),

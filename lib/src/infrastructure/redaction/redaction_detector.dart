@@ -4,6 +4,7 @@ library;
 import 'package:flutter/services.dart';
 import 'package:pixelforge/src/application/redaction_models.dart';
 import 'package:pixelforge/src/domain/models.dart';
+import 'package:pixelforge/src/infrastructure/redaction/redaction_detection_image.dart';
 
 abstract interface class RedactionDetector {
   Future<RedactionDetectionResult> analyze(String imagePath);
@@ -16,7 +17,10 @@ class MethodChannelRedactionDetector implements RedactionDetector {
   final MethodChannel _channel;
 
   @override
-  Future<RedactionDetectionResult> analyze(String imagePath) async {
+  Future<RedactionDetectionResult> analyze(String imagePath) =>
+      withRedactionDetectionImage(imagePath, _analyzeFile);
+
+  Future<RedactionDetectionResult> _analyzeFile(String imagePath) async {
     final response = await _channel.invokeMethod<Map<dynamic, dynamic>>(
       'analyzeImage',
       {'imagePath': imagePath},

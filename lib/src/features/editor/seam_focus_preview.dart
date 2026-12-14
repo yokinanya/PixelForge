@@ -1,11 +1,11 @@
 /// 分别调整相邻两张截图截取位置的局部视图。
 library;
 
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:pixelforge/src/domain/models.dart';
+import 'package:pixelforge/src/features/common/static_image_file.dart';
 
 const _cropPanelHeight = 190.0;
 const _maxPreviewDecodeWidth = 2048;
@@ -16,6 +16,7 @@ class SeamFocusPreview extends StatelessWidget {
     required this.top,
     required this.bottom,
     required this.dx,
+    this.enabled = true,
     required this.topCut,
     required this.bottomCut,
     required this.onTopCutChanged,
@@ -26,6 +27,7 @@ class SeamFocusPreview extends StatelessWidget {
   final SessionImage top;
   final SessionImage bottom;
   final int dx;
+  final bool enabled;
   final int topCut;
   final int bottomCut;
   final ValueChanged<int> onTopCutChanged;
@@ -40,6 +42,7 @@ class SeamFocusPreview extends StatelessWidget {
           image: top,
           cut: topCut,
           horizontalOffset: 0,
+          enabled: enabled,
           maskAfterCut: true,
           onChanged: onTopCutChanged,
           onCommit: onCommit,
@@ -49,6 +52,7 @@ class SeamFocusPreview extends StatelessWidget {
           image: bottom,
           cut: bottomCut,
           horizontalOffset: -dx,
+          enabled: enabled,
           maskAfterCut: false,
           onChanged: onBottomCutChanged,
           onCommit: onCommit,
@@ -63,6 +67,7 @@ class _CropPanel extends StatefulWidget {
     required this.image,
     required this.cut,
     required this.horizontalOffset,
+    required this.enabled,
     required this.maskAfterCut,
     required this.onChanged,
     required this.onCommit,
@@ -71,6 +76,7 @@ class _CropPanel extends StatefulWidget {
   final SessionImage image;
   final int cut;
   final int horizontalOffset;
+  final bool enabled;
   final bool maskAfterCut;
   final ValueChanged<int> onChanged;
   final VoidCallback onCommit;
@@ -114,29 +120,36 @@ class _CropPanelState extends State<_CropPanel> {
           ),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onVerticalDragStart: (_) => setState(() {
-              _focusStart = start;
-              _dragCut = cut;
-              _dragging = true;
-            }),
-            onVerticalDragUpdate: (details) {
-              final delta = details.primaryDelta;
-              if (delta == null) return;
-              final next = ((_dragCut ?? cut) + delta / scale).round().clamp(
-                0,
-                widget.image.size.height - 1,
-              );
-              setState(() => _dragCut = next);
-              widget.onChanged(next);
-            },
-            onVerticalDragEnd: (_) {
-              setState(() => _dragging = false);
-              widget.onCommit();
-            },
-            onVerticalDragCancel: () => setState(() {
-              _dragging = false;
-              _dragCut = null;
-            }),
+            onVerticalDragStart: widget.enabled
+                ? (_) => setState(() {
+                    _focusStart = start;
+                    _dragCut = cut;
+                    _dragging = true;
+                  })
+                : null,
+            onVerticalDragUpdate: widget.enabled
+                ? (details) {
+                    final delta = details.primaryDelta;
+                    if (delta == null) return;
+                    final next = ((_dragCut ?? cut) + delta / scale)
+                        .round()
+                        .clamp(0, widget.image.size.height - 1);
+                    setState(() => _dragCut = next);
+                    widget.onChanged(next);
+                  }
+                : null,
+            onVerticalDragEnd: widget.enabled
+                ? (_) {
+                    setState(() => _dragging = false);
+                    widget.onCommit();
+                  }
+                : null,
+            onVerticalDragCancel: widget.enabled
+                ? () => setState(() {
+                    _dragging = false;
+                    _dragCut = null;
+                  })
+                : null,
             child: SizedBox(
               height: _cropPanelHeight,
               child: ClipRRect(
@@ -145,9 +158,9 @@ class _CropPanelState extends State<_CropPanel> {
                   children: [
                     Positioned.fill(
                       child: ColoredBox(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHighest,
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
                       ),
                     ),
                     _imageLayer(scale, start),
@@ -197,8 +210,8 @@ class _CropPanelState extends State<_CropPanel> {
       top: -start * scale,
       width: widget.image.size.width * scale,
       height: widget.image.size.height * scale,
-      child: Image.file(
-        File(widget.image.path),
+      child: StaticImageFile(
+        path: widget.image.path,
         fit: BoxFit.fill,
         cacheWidth: widget.image.size.width
             .clamp(1, _maxPreviewDecodeWidth)

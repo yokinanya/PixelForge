@@ -21,7 +21,7 @@ extension SessionPreview on SessionController {
       _notifyStateChanged();
       return;
     }
-    if (_bridge == null) {
+    if (!engine.available) {
       _previewPath = null;
       _previewError = 'Rust 原生引擎未加载，无法生成拼接预览';
       _notifyStateChanged();
@@ -34,19 +34,23 @@ extension SessionPreview on SessionController {
       return;
     }
 
+    final images = List<SessionImage>.of(_images);
+    final seams = _snapshotSeams(_seams);
+    final settings = _snapshotSettings(exportSettings);
     final path = store.previewPath(version);
     _previewing = true;
     _previewError = null;
     _notifyStateChanged();
     try {
-      await runComposeInIsolate(
+      await engine.compose(
         buildComposeRequest(
-          images: _images,
-          seams: _seams,
-          settings: exportSettings,
+          images: images,
+          seams: seams,
+          settings: settings,
           outPath: path,
           format: ExportFormat.png,
           scalePercent: 100,
+          outputWidth: null,
         ),
       );
       if (version != _previewVersion) {

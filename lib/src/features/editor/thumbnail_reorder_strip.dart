@@ -1,10 +1,9 @@
 /// 导入截图缩略图的横向排序与拖动交互。
 library;
 
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:pixelforge/src/domain/models.dart';
+import 'package:pixelforge/src/features/common/static_image_file.dart';
 
 const thumbnailStripHeight = 108.0;
 const _thumbnailWidth = 82.0;
@@ -225,8 +224,8 @@ class _ThumbnailCard extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Image.file(
-              File(image.path),
+            StaticImageFile(
+              path: image.path,
               fit: BoxFit.contain,
               cacheWidth: _thumbnailCacheWidth,
               errorBuilder: (_, _, _) =>

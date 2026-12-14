@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:pixelforge/src/application/redaction_controller.dart';
 import 'package:pixelforge/src/application/redaction_provider.dart';
 import 'package:pixelforge/src/application/session_provider.dart';
 import 'package:pixelforge/src/application/share_provider.dart';

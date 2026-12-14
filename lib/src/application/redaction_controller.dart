@@ -1,33 +1,42 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:pixelforge/src/application/redaction_classifier.dart';
 import 'package:pixelforge/src/application/redaction_exporter.dart';
 import 'package:pixelforge/src/application/redaction_history.dart';
 import 'package:pixelforge/src/application/redaction_models.dart';
 import 'package:pixelforge/src/domain/models.dart';
-import 'package:pixelforge/src/infrastructure/ffi/rust_bridge.dart';
 import 'package:pixelforge/src/infrastructure/redaction/redaction_detector.dart';
 import 'package:pixelforge/src/infrastructure/storage/redaction_store.dart';
+
+part 'redaction_controller_adaptive_preview.dart';
+part 'redaction_controller_export.dart';
 
 class RedactionController extends ChangeNotifier {
   RedactionController({
     required this.store,
-    RedactionDetector? detector,
-    RustBridge? bridge,
+    required this.detector,
+    required this.engine,
     SensitiveTextClassifier? classifier,
-  }) : _detector = detector ?? const MethodChannelRedactionDetector(),
-       _bridge = bridge ?? RustBridge.instance(),
-       _classifier = classifier ?? SensitiveTextClassifier();
+  }) : _classifier = classifier ?? SensitiveTextClassifier();
 
   final RedactionStore store;
-  final RedactionDetector _detector;
-  final RustBridge? _bridge;
+  final RedactionDetector detector;
+  final RedactionEngine engine;
   final SensitiveTextClassifier _classifier;
+
+  void _notifyStateChanged() => notifyListeners();
+
+  void _ensureEditable() {
+    if (_exporting) throw StateError('正在导出，请等待完成后修改遮罩');
+  }
 
   RedactionStage _stage = RedactionStage.empty;
   String? _imagePath;
   ImageSize? _imageSize;
   List<DetectionCandidate> _candidates = const [];
   List<MaskRegion> _masks = const [];
+  Map<String, int> _adaptivePreviewColors = const {};
   var _maskSettings = MaskStyleSettings.defaultSettings;
   List<RedactionSnapshot> _history = const [];
   var _historyIndex = -1;
@@ -36,22 +45,32 @@ class RedactionController extends ChangeNotifier {
   Future<void>? _exportRun;
   Future<int>? _cacheRun;
   var _operationToken = 0;
+  var _adaptivePreviewGeneration = 0;
+  var _adaptivePreviewing = false;
+  Future<void>? _adaptivePreviewRun;
+  _AdaptivePreviewRequest? _pendingAdaptivePreview;
   String? _error;
+  String? _adaptivePreviewError;
 
   RedactionStage get stage => _stage;
   String? get imagePath => _imagePath;
   ImageSize? get imageSize => _imageSize;
   List<DetectionCandidate> get candidates => List.unmodifiable(_candidates);
   List<MaskRegion> get masks => List.unmodifiable(_masks);
+  Map<String, int> get adaptivePreviewColors =>
+      Map.unmodifiable(_adaptivePreviewColors);
   MaskStyle get maskStyle => _maskSettings.style;
   MaskColorMode get maskColorMode => _maskSettings.colorMode;
   int get maskColor => _maskSettings.color;
   double get maskPadding => _maskSettings.padding;
+  double get maskBlurStrength => _maskSettings.blurStrength;
   bool get analyzing => _analyzing;
   bool get exporting => _exporting;
   bool get canUndo => _historyIndex > 0;
   bool get canRedo => _historyIndex >= 0 && _historyIndex < _history.length - 1;
+  bool get adaptivePreviewing => _adaptivePreviewing;
   String? get error => _error;
+  String? get adaptivePreviewError => _adaptivePreviewError;
 
   Future<void> importImage(String sourcePath) async {
     final operationToken = ++_operationToken;
@@ -78,6 +97,7 @@ class RedactionController extends ChangeNotifier {
       _imageSize = size;
       _candidates = const [];
       _masks = const [];
+      _invalidateAdaptivePreviewColors();
       _maskSettings = MaskStyleSettings.defaultSettings;
       _stage = RedactionStage.previewing;
       _resetHistory();
@@ -105,8 +125,15 @@ class RedactionController extends ChangeNotifier {
     _error = null;
     notifyListeners();
     try {
-      final result = await _detector.analyze(path);
+      final result = await detector.analyze(path);
       if (operationToken != _operationToken) return;
+      if (result.size.width != _imageSize!.width ||
+          result.size.height != _imageSize!.height) {
+        throw StateError(
+          '识别尺寸 ${result.size.width}x${result.size.height} 与图片方向尺寸 '
+          '${_imageSize!.width}x${_imageSize!.height} 不一致，检测框坐标无法安全应用',
+        );
+      }
       _imageSize = result.size;
       _candidates = _classifier.classify(result.rawDetections);
       _masks = [
@@ -115,6 +142,7 @@ class RedactionController extends ChangeNotifier {
       ];
       _stage = RedactionStage.editing;
       _resetHistory();
+      _refreshAdaptivePreviewColors();
     } catch (error) {
       if (operationToken != _operationToken) return;
       _stage = RedactionStage.editing;
@@ -125,6 +153,7 @@ class RedactionController extends ChangeNotifier {
   }
 
   void toggleCandidate(String id) {
+    _ensureEditable();
     final index = _candidates.indexWhere((candidate) => candidate.id == id);
     if (index < 0) return;
     final candidate = _candidates[index];
@@ -133,10 +162,12 @@ class RedactionController extends ChangeNotifier {
     _candidates = updated;
     if (_stage == RedactionStage.editing) _syncMaskForCandidate(next);
     _recordHistory();
+    _refreshAdaptivePreviewColors();
     notifyListeners();
   }
 
   void addManualRect(PixelRect rect) {
+    _ensureEditable();
     final size = _imageSize;
     if (size == null) return;
     final clamped = rect.clampTo(size).normalized();
@@ -151,33 +182,41 @@ class RedactionController extends ChangeNotifier {
         style: _maskSettings.style,
         colorMode: _maskSettings.colorMode,
         color: _maskSettings.color,
+        blurStrength: _maskSettings.blurStrength,
       ),
     ];
     _recordHistory();
+    _refreshAdaptivePreviewColors();
     notifyListeners();
   }
 
   void removeMask(String id) {
+    _ensureEditable();
     final next = _masks.where((mask) => mask.id != id).toList();
     if (next.length == _masks.length) return;
     _masks = next;
     final candidateId = id.startsWith('mask_') ? id.substring(5) : null;
     if (candidateId != null) _setCandidateSelection(candidateId, false);
     _recordHistory();
+    _refreshAdaptivePreviewColors();
     notifyListeners();
   }
 
   void undo() {
+    _ensureEditable();
     if (!canUndo) return;
     _historyIndex--;
     _restore(_history[_historyIndex]);
+    _refreshAdaptivePreviewColors();
     notifyListeners();
   }
 
   void redo() {
+    _ensureEditable();
     if (!canRedo) return;
     _historyIndex++;
     _restore(_history[_historyIndex]);
+    _refreshAdaptivePreviewColors();
     notifyListeners();
   }
 
@@ -191,94 +230,21 @@ class RedactionController extends ChangeNotifier {
     _maskSettings.copyWith(colorMode: MaskColorMode.fixed, color: color),
   );
 
+  void setMaskBlurStrength(double strength) {
+    if (!strength.isFinite ||
+        strength < minMaskBlurStrength ||
+        strength > maxMaskBlurStrength) {
+      throw ArgumentError.value(
+        strength,
+        'strength',
+        '模糊程度必须在 $minMaskBlurStrength 到 $maxMaskBlurStrength 之间',
+      );
+    }
+    _updateMaskSettings(_maskSettings.copyWith(blurStrength: strength));
+  }
+
   void setMaskPadding(double padding) =>
       _updateMaskSettings(_maskSettings.copyWith(padding: padding));
-
-  String exportPath(String fileName) => store.exportPath(fileName);
-
-  Future<int> cacheSize() => store.cacheSize();
-
-  Future<int> clearCache() async {
-    final running = _cacheRun;
-    if (running != null) return running;
-    final run = _clearCache(_exportRun);
-    _cacheRun = run;
-    try {
-      return await run;
-    } finally {
-      if (identical(_cacheRun, run)) _cacheRun = null;
-    }
-  }
-
-  Future<int> _clearCache(Future<void>? exportRun) async {
-    if (exportRun != null) await exportRun;
-    return store.clearCache();
-  }
-
-  Future<bool> exportNow({
-    required String outPath,
-    required ExportFormat format,
-    int quality = 95,
-  }) async {
-    final cacheRun = _cacheRun;
-    if (cacheRun != null) await cacheRun;
-    final running = _exportRun;
-    if (running != null) {
-      await running;
-      return false;
-    }
-    final run = _performExport(
-      outPath: outPath,
-      format: format,
-      quality: quality,
-    );
-    late final Future<void> tracked;
-    tracked = run.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    _exportRun = tracked;
-    try {
-      return await run;
-    } finally {
-      if (identical(_exportRun, tracked)) _exportRun = null;
-    }
-  }
-
-  Future<bool> _performExport({
-    required String outPath,
-    required ExportFormat format,
-    required int quality,
-  }) async {
-    final source = _imagePath;
-    if (_bridge == null) {
-      _error = 'Rust 原生引擎未加载';
-      notifyListeners();
-      return false;
-    }
-    if (source == null || _masks.isEmpty) {
-      _error = '请至少确认一个需要遮挡的区域';
-      notifyListeners();
-      return false;
-    }
-    _exporting = true;
-    _error = null;
-    notifyListeners();
-    try {
-      await store.ensureExportDirectory();
-      await RedactionExporter(_bridge).export(
-        sourcePath: source,
-        masks: _masks,
-        format: format,
-        quality: quality,
-        outPath: outPath,
-      );
-      return true;
-    } catch (error) {
-      _error = '导出失败：$error';
-      return false;
-    } finally {
-      _exporting = false;
-      notifyListeners();
-    }
-  }
 
   Future<void> clear() async {
     final operationToken = ++_operationToken;
@@ -290,6 +256,7 @@ class RedactionController extends ChangeNotifier {
     _imageSize = null;
     _candidates = const [];
     _masks = const [];
+    _invalidateAdaptivePreviewColors();
     _maskSettings = MaskStyleSettings.defaultSettings;
     _resetHistory();
     _error = null;
@@ -331,10 +298,12 @@ class RedactionController extends ChangeNotifier {
       .normalized();
 
   void _updateMaskSettings(MaskStyleSettings settings) {
+    _ensureEditable();
     if (_maskSettings.style == settings.style &&
         _maskSettings.colorMode == settings.colorMode &&
         _maskSettings.color == settings.color &&
-        _maskSettings.padding == settings.padding) {
+        _maskSettings.padding == settings.padding &&
+        _maskSettings.blurStrength == settings.blurStrength) {
       return;
     }
     _maskSettings = settings;
@@ -344,10 +313,12 @@ class RedactionController extends ChangeNotifier {
           style: settings.style,
           colorMode: settings.colorMode,
           color: settings.color,
+          blurStrength: settings.blurStrength,
           rect: _expandedRect(mask.sourceRect),
         ),
     ];
     _recordHistory();
+    _refreshAdaptivePreviewColors();
     notifyListeners();
   }
 

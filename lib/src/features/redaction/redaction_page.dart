@@ -1,8 +1,8 @@
 /// Single-image automatic redaction workflow.
 library;
 
-import 'dart:io';
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,8 +11,8 @@ import 'package:pixelforge/src/application/redaction_controller.dart';
 import 'package:pixelforge/src/application/redaction_models.dart';
 import 'package:pixelforge/src/application/redaction_provider.dart';
 import 'package:pixelforge/src/domain/models.dart';
-import 'package:pixelforge/src/features/redaction/redaction_canvas.dart';
 import 'package:pixelforge/src/features/export/image_export_sheet.dart';
+import 'package:pixelforge/src/features/redaction/redaction_canvas.dart';
 import 'package:pixelforge/src/features/redaction/redaction_panels.dart';
 import 'package:pixelforge/src/features/redaction/redaction_selection_list.dart';
 import 'package:pixelforge/src/features/redaction/redaction_word_dialog.dart';
@@ -29,10 +29,12 @@ class RedactionPage extends ConsumerStatefulWidget {
 class _RedactionPageState extends ConsumerState<RedactionPage> {
   var _mode = RedactionInteractionMode.normal;
   var _styleExpanded = false;
+  var _delivering = false;
 
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(redactionProvider);
+    final busy = session.exporting || _delivering;
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) unawaited(session.clear());
@@ -45,36 +47,38 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
               IconButton(
                 tooltip: '重新选择图片',
                 icon: const Icon(Icons.add_photo_alternate_outlined),
-                onPressed: session.analyzing ? null : () => _pickImage(session),
+                onPressed: session.analyzing || busy
+                    ? null
+                    : () => _pickImage(session),
               ),
             if (session.stage == RedactionStage.editing) ...[
               IconButton(
                 tooltip: '撤销',
                 icon: const Icon(Icons.undo),
-                onPressed: session.canUndo ? session.undo : null,
+                onPressed: session.canUndo && !busy ? session.undo : null,
               ),
               IconButton(
                 tooltip: '重做',
                 icon: const Icon(Icons.redo),
-                onPressed: session.canRedo ? session.redo : null,
+                onPressed: session.canRedo && !busy ? session.redo : null,
               ),
               IconButton(
                 tooltip: '导出',
-                icon: session.exporting
+                icon: busy
                     ? const SizedBox(
                         width: 20,
                         height: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.ios_share_outlined),
-                onPressed: session.exporting || session.masks.isEmpty
+                onPressed: busy || session.masks.isEmpty
                     ? null
                     : () => _openExport(session),
               ),
             ],
           ],
         ),
-        body: _buildBody(session),
+        body: AbsorbPointer(absorbing: _delivering, child: _buildBody(session)),
       ),
     );
   }
@@ -94,24 +98,43 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
               TextButton(onPressed: session.clear, child: const Text('清除')),
             ],
           ),
+        if (session.adaptivePreviewError != null)
+          MaterialBanner(
+            content: Text(session.adaptivePreviewError!),
+            actions: [
+              TextButton(
+                onPressed: session.exporting
+                    ? null
+                    : () => session.setMaskColorMode(MaskColorMode.fixed),
+                child: const Text('改用固定颜色'),
+              ),
+            ],
+          ),
         Expanded(
           child: RedactionCanvas(
             path: path,
             size: size,
             candidates: session.candidates,
             masks: session.masks,
-            mode: _mode,
+            adaptiveColors: session.adaptivePreviewColors,
+            adaptivePreviewing: session.adaptivePreviewing,
+            adaptivePreviewError: session.adaptivePreviewError,
+            mode: session.exporting ? RedactionInteractionMode.normal : _mode,
             onSelectCandidate: (id) => _handleCandidateTap(session, id),
             onAddManualRect: session.addManualRect,
           ),
         ),
         if (session.analyzing) const LinearProgressIndicator(minHeight: 3),
+        if (session.adaptivePreviewing)
+          const LinearProgressIndicator(minHeight: 3),
         RedactionWorkspacePanel(
           session: session,
           mode: _mode,
           styleExpanded: _styleExpanded,
           enabled:
-              session.stage == RedactionStage.editing && !session.analyzing,
+              session.stage == RedactionStage.editing &&
+              !session.analyzing &&
+              !session.exporting,
           onOpenList: () => _openCandidateList(session),
           onModeChanged: (mode) => setState(() => _mode = mode),
           onToggleStyle: () => setState(() => _styleExpanded = !_styleExpanded),
@@ -161,7 +184,11 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
       context: context,
       words: group,
     );
-    if (selectedIds == null) return;
+    if (selectedIds == null || !mounted) return;
+    if (session.exporting || _delivering) {
+      _showMessage('正在导出，请等待完成后修改遮罩');
+      return;
+    }
     for (final word in group) {
       final selected = selectedIds.contains(word.id);
       if (word.selected != selected) session.toggleCandidate(word.id);
@@ -188,12 +215,14 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
       ),
     );
     if (result == null || !mounted) return;
+    setState(() => _delivering = true);
     try {
       final ok = await session.exportNow(
         outPath: result.path,
         format: result.format,
         quality: result.quality,
       );
+      if (!mounted) return;
       if (!ok) {
         _showMessage(session.error ?? '导出失败');
         return;
@@ -212,8 +241,12 @@ class _RedactionPageState extends ConsumerState<RedactionPage> {
     } catch (error) {
       _showMessage('导出完成，但后续操作失败：$error');
     } finally {
-      final file = File(result.path);
-      if (await file.exists()) await file.delete();
+      try {
+        final file = File(result.path);
+        if (await file.exists()) await file.delete();
+      } finally {
+        if (mounted) setState(() => _delivering = false);
+      }
     }
   }
 

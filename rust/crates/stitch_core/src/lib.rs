@@ -11,6 +11,7 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod compose;
+mod compose_layout;
 pub mod encoder;
 pub mod error;
 pub mod fixed_elements;

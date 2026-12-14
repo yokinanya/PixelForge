@@ -12,6 +12,7 @@ ComposeRequest buildComposeRequest({
   required String outPath,
   required ExportFormat format,
   int scalePercent = 100,
+  int? outputWidth,
 }) {
   return ComposeRequest(
     paths: [for (final image in images) image.path],
@@ -45,6 +46,7 @@ ComposeRequest buildComposeRequest({
     format: format,
     quality: format == ExportFormat.jpeg ? settings.jpegQuality : 100,
     scalePercent: scalePercent,
+    outputWidth: outputWidth,
     outPath: outPath,
   );
 }

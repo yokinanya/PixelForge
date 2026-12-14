@@ -1,16 +1,15 @@
 /// Zoomable image canvas with redaction and interaction overlays.
 library;
 
-import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:pixelforge/src/application/redaction_models.dart';
 import 'package:pixelforge/src/domain/models.dart';
+import 'package:pixelforge/src/features/common/static_image_file.dart';
+import 'package:pixelforge/src/features/redaction/redaction_adaptive_preview_status.dart';
+import 'package:pixelforge/src/features/redaction/redaction_blur_overlay.dart';
 import 'package:pixelforge/src/features/redaction/redaction_candidate_layout.dart';
-
-const _maxPreviewDecodeWidth = 4096;
 
 class RedactionCanvas extends StatefulWidget {
   const RedactionCanvas({
@@ -19,6 +18,9 @@ class RedactionCanvas extends StatefulWidget {
     required this.size,
     required this.candidates,
     required this.masks,
+    this.adaptiveColors = const {},
+    this.adaptivePreviewing = false,
+    this.adaptivePreviewError,
     required this.mode,
     required this.onSelectCandidate,
     required this.onAddManualRect,
@@ -28,6 +30,9 @@ class RedactionCanvas extends StatefulWidget {
   final ImageSize size;
   final List<DetectionCandidate> candidates;
   final List<MaskRegion> masks;
+  final Map<String, int> adaptiveColors;
+  final bool adaptivePreviewing;
+  final String? adaptivePreviewError;
   final RedactionInteractionMode mode;
   final ValueChanged<String> onSelectCandidate;
   final ValueChanged<PixelRect> onAddManualRect;
@@ -37,8 +42,25 @@ class RedactionCanvas extends StatefulWidget {
 }
 
 class _RedactionCanvasState extends State<RedactionCanvas> {
+  final _transformationController = TransformationController();
   Offset? _dragStart;
   Offset? _dragCurrent;
+  var _zoomScale = 1.0;
+
+  @override
+  void didUpdateWidget(covariant RedactionCanvas oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path != widget.path) {
+      _transformationController.value = Matrix4.identity();
+      _zoomScale = 1.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _transformationController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -51,100 +73,123 @@ class _RedactionCanvasState extends State<RedactionCanvas> {
           constraints.maxHeight / height,
         );
         final scale = fitScale.isFinite && fitScale > 0 ? fitScale : 1.0;
-        final childWidth = width * scale;
-        final childHeight = height * scale;
-        final freeBox = widget.mode == RedactionInteractionMode.freeBox;
-        final scheme = Theme.of(context).colorScheme;
-        return ColoredBox(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        return _buildViewport(constraints, scale);
+      },
+    );
+  }
+
+  Widget _buildViewport(BoxConstraints constraints, double scale) {
+    final freeBox = widget.mode == RedactionInteractionMode.freeBox;
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: SizedBox(
+        width: constraints.maxWidth,
+        height: constraints.maxHeight,
+        child: InteractiveViewer(
+          transformationController: _transformationController,
+          constrained: false,
+          panEnabled: !freeBox,
+          scaleEnabled: !freeBox,
+          minScale: 1,
+          maxScale: 6,
+          boundaryMargin: const EdgeInsets.all(80),
+          onInteractionEnd: (_) => _updateZoomScale(),
           child: SizedBox(
             width: constraints.maxWidth,
             height: constraints.maxHeight,
-            child: InteractiveViewer(
-              constrained: false,
-              panEnabled: !freeBox,
-              scaleEnabled: !freeBox,
-              minScale: 1,
-              maxScale: 6,
-              boundaryMargin: const EdgeInsets.all(80),
+            child: Center(
               child: SizedBox(
-                width: constraints.maxWidth,
-                height: constraints.maxHeight,
-                child: Center(
-                  child: SizedBox(
-                    width: childWidth,
-                    height: childHeight,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTapUp: (details) =>
-                          _selectAt(details.localPosition, scale),
-                      onPanStart: freeBox
-                          ? (details) => setState(() {
-                              _dragStart = details.localPosition;
-                              _dragCurrent = details.localPosition;
-                            })
-                          : null,
-                      onPanUpdate: freeBox
-                          ? (details) => setState(() {
-                              _dragCurrent = details.localPosition;
-                            })
-                          : null,
-                      onPanEnd: freeBox ? (_) => _finishDrag(scale) : null,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Image.file(
-                            File(widget.path),
-                            fit: BoxFit.fill,
-                            cacheWidth:
-                                (childWidth *
-                                        MediaQuery.devicePixelRatioOf(context))
-                                    .ceil()
-                                    .clamp(1, _maxPreviewDecodeWidth)
-                                    .toInt(),
-                            filterQuality: FilterQuality.medium,
-                            errorBuilder: (_, _, error) =>
-                                Center(child: Text('图片无法读取：$error')),
-                          ),
-                          for (final mask in widget.masks)
-                            if (mask.style == MaskStyle.blur)
-                              Positioned(
-                                left: mask.rect.left * scale,
-                                top: mask.rect.top * scale,
-                                width: mask.rect.width * scale,
-                                height: mask.rect.height * scale,
-                                child: ClipRect(
-                                  child: BackdropFilter(
-                                    filter: ui.ImageFilter.blur(
-                                      sigmaX: _blurSigma,
-                                      sigmaY: _blurSigma,
-                                    ),
-                                    child: const SizedBox.expand(),
-                                  ),
-                                ),
-                              ),
-                          CustomPaint(
-                            painter: _RedactionPainter(
-                              scale: scale,
-                              candidates: widget.candidates,
-                              masks: widget.masks,
-                              mode: widget.mode,
-                              draft: _draft(scale),
-                              draftColor: scheme.primary,
-                              candidateColor: scheme.secondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+                width: widget.size.width * scale,
+                height: widget.size.height * scale,
+                child: _buildEditor(scale, freeBox),
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
+  }
+
+  Widget _buildEditor(double scale, bool freeBox) {
+    final displayWidth = widget.size.width * scale;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapUp: (details) => _selectAt(details.localPosition, scale),
+      onPanStart: freeBox
+          ? (details) => setState(() {
+              _dragStart = details.localPosition;
+              _dragCurrent = details.localPosition;
+            })
+          : null,
+      onPanUpdate: freeBox
+          ? (details) => setState(() {
+              _dragCurrent = details.localPosition;
+            })
+          : null,
+      onPanEnd: freeBox ? (_) => _finishDrag(scale) : null,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (widget.masks.any((mask) => mask.style == MaskStyle.blur))
+            RedactionBlurredImage(
+              masks: widget.masks,
+              scale: scale,
+              child: _buildSourceImage(displayWidth),
+            )
+          else
+            _buildSourceImage(displayWidth),
+          if (_hasMissingAdaptiveColor)
+            AdaptivePreviewStatus(
+              processing: widget.adaptivePreviewing,
+              error: widget.adaptivePreviewError,
+            ),
+          _buildRedactionPaint(scale),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRedactionPaint(double scale) {
+    final scheme = Theme.of(context).colorScheme;
+    return CustomPaint(
+      painter: _RedactionPainter(
+        scale: scale,
+        candidates: widget.candidates,
+        masks: widget.masks,
+        adaptiveColors: widget.adaptiveColors,
+        adaptivePreviewing: widget.adaptivePreviewing,
+        adaptivePreviewError: widget.adaptivePreviewError,
+        mode: widget.mode,
+        draft: _draft(scale),
+        draftColor: scheme.primary,
+        candidateColor: scheme.secondary,
+      ),
+    );
+  }
+
+  Widget _buildSourceImage(double displayWidth) => StaticImageFile(
+    path: widget.path,
+    fit: BoxFit.fill,
+    cacheWidth:
+        (displayWidth * MediaQuery.devicePixelRatioOf(context) * _zoomScale)
+            .ceil()
+            .clamp(1, widget.size.width)
+            .toInt(),
+    filterQuality: FilterQuality.medium,
+    errorBuilder: (_, error, _) => Center(child: Text('图片无法读取：$error')),
+  );
+
+  bool get _hasMissingAdaptiveColor => widget.masks.any(
+    (mask) =>
+        mask.style == MaskStyle.solid &&
+        mask.colorMode == MaskColorMode.adaptive &&
+        !widget.adaptiveColors.containsKey(mask.id),
+  );
+
+  void _updateZoomScale() {
+    final nextScale = _transformationController.value.getMaxScaleOnAxis();
+    if (nextScale == _zoomScale) return;
+    setState(() => _zoomScale = nextScale);
   }
 
   PixelRect? _draft(double scale) {
@@ -195,6 +240,9 @@ class _RedactionPainter extends CustomPainter {
     required this.scale,
     required this.candidates,
     required this.masks,
+    required this.adaptiveColors,
+    required this.adaptivePreviewing,
+    required this.adaptivePreviewError,
     required this.mode,
     required this.draft,
     required this.draftColor,
@@ -204,6 +252,9 @@ class _RedactionPainter extends CustomPainter {
   final double scale;
   final List<DetectionCandidate> candidates;
   final List<MaskRegion> masks;
+  final Map<String, int> adaptiveColors;
+  final bool adaptivePreviewing;
+  final String? adaptivePreviewError;
   final RedactionInteractionMode mode;
   final PixelRect? draft;
   final Color draftColor;
@@ -228,10 +279,16 @@ class _RedactionPainter extends CustomPainter {
   void _drawMasks(Canvas canvas) {
     for (final mask in masks) {
       if (mask.style != MaskStyle.solid) continue;
-      final color = mask.colorMode == MaskColorMode.adaptive
-          ? _adaptivePreviewColor
-          : Color(mask.color);
-      _drawRect(canvas, mask.rect, Paint()..color = color);
+      final maskColor = mask.colorMode == MaskColorMode.adaptive
+          ? adaptiveColors[mask.id]
+          : mask.color;
+      if (maskColor == null) continue;
+      final color = Color(maskColor);
+      _drawRect(
+        canvas,
+        mask.rect.toEnclosingPixelRect(),
+        Paint()..color = color,
+      );
     }
   }
 
@@ -270,10 +327,8 @@ class _RedactionPainter extends CustomPainter {
       oldDelegate.mode != mode ||
       oldDelegate.candidates != candidates ||
       oldDelegate.masks != masks ||
+      oldDelegate.adaptiveColors != adaptiveColors ||
       oldDelegate.draft != draft ||
       oldDelegate.draftColor != draftColor ||
       oldDelegate.candidateColor != candidateColor;
 }
-
-const _adaptivePreviewColor = Color(0xFFBDBDBD);
-const _blurSigma = 8.0;

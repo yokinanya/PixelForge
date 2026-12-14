@@ -67,6 +67,18 @@ void main() {
     _expectSize(parseImageSize(bmp), 1920, 1080);
   });
 
+  test('ignores VP8 scaling flags when reading WebP dimensions', () {
+    final webp = List<int>.filled(30, 0);
+    webp.setAll(0, 'RIFF'.codeUnits);
+    webp.setAll(8, 'WEBP'.codeUnits);
+    webp.setAll(12, 'VP8 '.codeUnits);
+    webp[26] = 0x80;
+    webp[27] = 0xC7;
+    webp[28] = 0x38;
+    webp[29] = 0x84;
+    _expectSize(parseImageSize(webp), 1920, 1080);
+  });
+
   test('applies JPEG EXIF orientation to reported dimensions', () {
     final jpeg = <int>[
       0xFF, 0xD8,

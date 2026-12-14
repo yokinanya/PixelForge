@@ -55,6 +55,7 @@ class ExportSettings {
     this.format = ExportFormat.png,
     this.jpegQuality = 95,
     this.scalePercent = 100,
+    this.outputWidth,
     this.removeStatusBar = true,
     this.trimBottomWhitespace = false,
     this.retainedBottomEdge = defaultRetainedBottomEdgePx,
@@ -63,6 +64,7 @@ class ExportSettings {
   ExportFormat format;
   int jpegQuality;
   int scalePercent;
+  int? outputWidth;
   bool removeStatusBar;
   bool trimBottomWhitespace;
   int retainedBottomEdge;

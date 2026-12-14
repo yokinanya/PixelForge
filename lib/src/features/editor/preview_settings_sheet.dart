@@ -35,16 +35,22 @@ class PreviewSettingsSheet extends StatelessWidget {
                   title: const Text('移除系统状态栏'),
                   subtitle: const Text('仅处理首张图片'),
                   value: settings.removeStatusBar,
-                  onChanged: (value) =>
-                      _apply(settings: settings, removeStatusBar: value),
+                  onChanged: session.exporting
+                      ? null
+                      : (value) =>
+                            _apply(settings: settings, removeStatusBar: value),
                 ),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('去除底部多余留白'),
                   subtitle: const Text('仅处理最后一张图片底部'),
                   value: settings.trimBottomWhitespace,
-                  onChanged: (value) =>
-                      _apply(settings: settings, trimBottomWhitespace: value),
+                  onChanged: session.exporting
+                      ? null
+                      : (value) => _apply(
+                          settings: settings,
+                          trimBottomWhitespace: value,
+                        ),
                 ),
               ],
             ),
@@ -62,6 +68,7 @@ class PreviewSettingsSheet extends StatelessWidget {
     session.applyExportSettings(
       format: settings.format,
       jpegQuality: settings.jpegQuality,
+      outputWidth: settings.outputWidth,
       removeStatusBar: removeStatusBar ?? settings.removeStatusBar,
       trimBottomWhitespace:
           trimBottomWhitespace ?? settings.trimBottomWhitespace,

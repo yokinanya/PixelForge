@@ -25,11 +25,13 @@ class StitchResultPage extends ConsumerStatefulWidget {
 
 class _StitchResultPageState extends ConsumerState<StitchResultPage> {
   int? _selectedPair;
+  var _delivering = false;
 
   @override
   Widget build(BuildContext context) {
     ref.watch(sessionProvider);
     final session = widget.session;
+    final busy = session.exporting || _delivering;
     return Scaffold(
       appBar: AppBar(
         title: const Text('拼接结果'),
@@ -37,38 +39,47 @@ class _StitchResultPageState extends ConsumerState<StitchResultPage> {
           IconButton(
             tooltip: '预览设置',
             icon: const Icon(Icons.tune_outlined),
-            onPressed: () => _openPreviewSettings(context, session),
+            onPressed: busy
+                ? null
+                : () => _openPreviewSettings(context, session),
           ),
           IconButton(
             tooltip: '导出',
-            icon: session.exporting
+            icon: busy
                 ? const SizedBox(
                     width: 20,
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.ios_share_outlined),
-            onPressed: session.exporting || !session.hasCompleteAnalysis
+            onPressed:
+                busy ||
+                    session.previewing ||
+                    session.previewPath == null ||
+                    !session.hasCompleteAnalysis
                 ? null
                 : () => _openExport(context, session),
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: _ResultPreview(
+      body: AbsorbPointer(
+        absorbing: _delivering,
+        child: Column(
+          children: [
+            Expanded(
+              child: _ResultPreview(
+                session: session,
+                selectedPair: _selectedPair,
+                onSelectPair: _openSeam,
+              ),
+            ),
+            _ResultFooter(
               session: session,
               selectedPair: _selectedPair,
               onSelectPair: _openSeam,
             ),
-          ),
-          _ResultFooter(
-            session: session,
-            selectedPair: _selectedPair,
-            onSelectPair: _openSeam,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -105,14 +116,18 @@ class _StitchResultPageState extends ConsumerState<StitchResultPage> {
       builder: (_) => ExportSheet(session: session),
     );
     if (result == null || !context.mounted) return;
-    final message = result.action == ExportAction.share
-        ? await _shareExport(session, result)
-        : await _exportToPublicMedia(session, result);
-    if (message == null) return;
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    setState(() => _delivering = true);
+    try {
+      final message = result.action == ExportAction.share
+          ? await _shareExport(session, result)
+          : await _exportToPublicMedia(session, result);
+      if (message == null || !context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _delivering = false);
+    }
   }
 
   Future<String> _exportToPublicMedia(
@@ -124,6 +139,7 @@ class _StitchResultPageState extends ConsumerState<StitchResultPage> {
         outPath: result.path,
         outFormat: result.format,
       );
+      if (!mounted) return '保存已取消';
       if (!ok) return session.lastError ?? '导出失败';
       final savedPath = await PublicMediaStore.saveImage(
         sourcePath: result.path,
@@ -148,6 +164,7 @@ class _StitchResultPageState extends ConsumerState<StitchResultPage> {
         outPath: result.path,
         outFormat: result.format,
       );
+      if (!mounted) return null;
       if (!ok) return session.lastError ?? '导出失败';
       await ShareStore.shareImage(
         sourcePath: result.path,

@@ -7,11 +7,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:pixelforge/src/application/compose_request_builder.dart';
 import 'package:pixelforge/src/application/session_models.dart';
+import 'package:pixelforge/src/application/stitch_engine.dart';
 import 'package:pixelforge/src/domain/models.dart';
 import 'package:pixelforge/src/infrastructure/ffi/rust_bridge.dart';
 import 'package:pixelforge/src/infrastructure/storage/temp_store.dart';
 
 part 'session_preview.dart';
+part 'session_export.dart';
 part 'session_layout.dart';
 part 'session_seam_adjustment.dart';
 
@@ -19,11 +21,10 @@ const _analysisWorkerCount = 2;
 
 /// 会话状态。
 class SessionController extends ChangeNotifier {
-  SessionController({required this.store, RustBridge? bridge})
-    : _bridge = bridge ?? RustBridge.instance();
+  SessionController({required this.store, required this.engine});
 
   final TempStore store;
-  final RustBridge? _bridge;
+  final StitchEngine engine;
 
   final List<SessionImage> _images = [];
   final List<SeamState?> _seams = []; // 长度 = images.length - 1
@@ -33,6 +34,7 @@ class SessionController extends ChangeNotifier {
   /// 分析进行中的相邻下标集合。
   final Set<String> _analyzing = {};
   int _analysisGeneration = 0;
+  int _compositionGeneration = 0;
   Future<void>? _analysisRun;
   Future<void>? _exportRun;
   Future<int>? _cacheRun;
@@ -56,7 +58,7 @@ class SessionController extends ChangeNotifier {
   String? get lastError => _lastError;
 
   void _notifyStateChanged() => notifyListeners();
-  bool get bridgeAvailable => _bridge != null;
+  bool get bridgeAvailable => engine.available;
 
   /// 是否还有未分析的相邻对。
   bool get hasPendingAnalysis {
@@ -171,6 +173,11 @@ class SessionController extends ChangeNotifier {
   }
 
   void _invalidatePreview(String message) {
+    _compositionGeneration++;
+    _clearPreviewPath(message);
+  }
+
+  void _clearPreviewPath(String message) {
     _previewVersion++;
     final previous = _previewPath;
     _previewPath = null;
@@ -187,6 +194,7 @@ class SessionController extends ChangeNotifier {
     _images.clear();
     _seams.clear();
     _analyzing.clear();
+    _compositionGeneration++;
     _previewVersion++;
     _previewPath = null;
     _previewError = null;
@@ -251,7 +259,7 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> _runAnalyzeAll(int generation) async {
-    if (_bridge == null) {
+    if (!engine.available) {
       _lastError = 'Rust 原生引擎未加载';
       notifyListeners();
       return;
@@ -274,7 +282,7 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> _analyzePair(int i, int generation) async {
-    if (_bridge == null || generation != _analysisGeneration) return;
+    if (!engine.available || generation != _analysisGeneration) return;
     if (i < 0 || i >= _images.length - 1) return;
     final top = _images[i];
     final bottom = _images[i + 1];
@@ -282,7 +290,7 @@ class SessionController extends ChangeNotifier {
     _analyzing.add(taskKey);
     notifyListeners();
     try {
-      final analysis = await runAnalyzePairInIsolate(top.path, bottom.path);
+      final analysis = await engine.analyzePair(top.path, bottom.path);
       final stillCurrent =
           generation == _analysisGeneration &&
           i < _images.length - 1 &&
@@ -304,103 +312,4 @@ class SessionController extends ChangeNotifier {
 
   int? bottomBarHeight(int pairIndex) =>
       _seams[pairIndex]?.analysis.bottomBar?.h;
-
-  /// 组装并执行导出。成功返回 true。
-  Future<bool> exportNow({
-    required String outPath,
-    required String outFormat,
-  }) async {
-    final cacheRun = _cacheRun;
-    if (cacheRun != null) await cacheRun;
-    final running = _exportRun;
-    if (running != null) {
-      await running;
-      return false;
-    }
-    final run = _performExport(outPath: outPath, outFormat: outFormat);
-    late final Future<void> tracked;
-    tracked = run.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    _exportRun = tracked;
-    try {
-      return await run;
-    } finally {
-      if (identical(_exportRun, tracked)) _exportRun = null;
-    }
-  }
-
-  Future<bool> _performExport({
-    required String outPath,
-    required String outFormat,
-  }) async {
-    if (_bridge == null) {
-      _lastError = 'Rust 原生引擎未加载';
-      notifyListeners();
-      return false;
-    }
-    if (!hasCompleteAnalysis) {
-      _lastError = '仍有截图接缝未完成分析，无法导出';
-      notifyListeners();
-      return false;
-    }
-    final generation = _analysisGeneration;
-    final images = List<SessionImage>.of(_images);
-    final seams = List<SeamState?>.of(_seams);
-    final format = switch (outFormat) {
-      'jpeg' => ExportFormat.jpeg,
-      'webp' => ExportFormat.webp,
-      'png' => ExportFormat.png,
-      _ => null,
-    };
-    if (format == null) {
-      _lastError = '不支持的导出格式：$outFormat';
-      notifyListeners();
-      return false;
-    }
-    _exporting = true;
-    _lastError = null;
-    notifyListeners();
-    try {
-      final request = buildComposeRequest(
-        images: images,
-        seams: seams,
-        settings: exportSettings,
-        outPath: outPath,
-        format: format,
-        scalePercent: exportSettings.scalePercent,
-      );
-      await runComposeInIsolate(request);
-      if (generation != _analysisGeneration) {
-        await store.deleteFile(outPath);
-        _lastError = '会话已改变，已丢弃本次导出结果';
-        return false;
-      }
-      return true;
-    } catch (e) {
-      _lastError = '导出失败: $e';
-      return false;
-    } finally {
-      _exporting = false;
-      notifyListeners();
-    }
-  }
-
-  /// 更新预览裁切与导出设置（格式、质量）。
-  void applyExportSettings({
-    required ExportFormat format,
-    required int jpegQuality,
-    int? scalePercent,
-    required bool removeStatusBar,
-    required bool trimBottomWhitespace,
-    required int retainedBottomEdge,
-    bool refreshPreview = true,
-  }) {
-    exportSettings.format = format;
-    exportSettings.jpegQuality = jpegQuality;
-    exportSettings.scalePercent = scalePercent ?? exportSettings.scalePercent;
-    exportSettings.removeStatusBar = removeStatusBar;
-    exportSettings.trimBottomWhitespace = trimBottomWhitespace;
-    exportSettings.retainedBottomEdge = retainedBottomEdge;
-    notifyListeners();
-    if (refreshPreview) unawaited(this.refreshPreview());
-  }
 }

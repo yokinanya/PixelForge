@@ -91,12 +91,16 @@ class _ImageExportSheetState extends State<ImageExportSheet> {
                 onChanged: (format) => setState(() => _format = format),
               ),
             ],
+            const SizedBox(height: 4),
+            Text('动画图片按静态预览导出', style: theme.textTheme.bodySmall),
             if (_format == ExportFormat.jpeg) ...[
               const SizedBox(height: 16),
               JpegQualitySelector(
                 quality: _quality,
                 onChanged: (quality) => setState(() => _quality = quality),
               ),
+              const SizedBox(height: 4),
+              Text('透明区域会以白色作为底色合成', style: theme.textTheme.bodySmall),
             ],
             const SizedBox(height: 16),
             TextField(

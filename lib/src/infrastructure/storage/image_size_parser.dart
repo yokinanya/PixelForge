@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:pixelforge/src/domain/models.dart';
+import 'package:pixelforge/src/infrastructure/storage/image_orientation.dart';
 
 const _imageHeaderBytes = 512 * 1024;
 const _jpegExifMarker = 0xE1;
@@ -13,6 +14,7 @@ const _exifHeaderLength = 6;
 const _tiffHeaderLength = 8;
 const _tiffIfdEntryBytes = 12;
 const _tiffMagicNumber = 42;
+const _webpVp8DimensionMask = 0x3fff;
 
 class _ExifDirectory {
   const _ExifDirectory({
@@ -152,10 +154,16 @@ int? _findOrientationEntry(_ExifDirectory directory) {
     final entry = directory.entriesStart + index * _tiffIfdEntryBytes;
     if (entry + _tiffIfdEntryBytes > directory.end) return null;
     final tag = _readExif16(directory.bytes, entry, directory.littleEndian);
-    final type =
-        _readExif16(directory.bytes, entry + 2, directory.littleEndian);
-    final count =
-        _readExif32(directory.bytes, entry + 4, directory.littleEndian);
+    final type = _readExif16(
+      directory.bytes,
+      entry + 2,
+      directory.littleEndian,
+    );
+    final count = _readExif32(
+      directory.bytes,
+      entry + 4,
+      directory.littleEndian,
+    );
     if (tag != _exifOrientationTag || type != _exifShortType || count == 0) {
       continue;
     }
@@ -164,8 +172,11 @@ int? _findOrientationEntry(_ExifDirectory directory) {
         : directory.tiffOffset +
               _readExif32(directory.bytes, entry + 8, directory.littleEndian);
     if (valueOffset + 2 > directory.end) return null;
-    final value =
-        _readExif16(directory.bytes, valueOffset, directory.littleEndian);
+    final value = _readExif16(
+      directory.bytes,
+      valueOffset,
+      directory.littleEndian,
+    );
     return value >= 1 && value <= 8 ? value : null;
   }
   return null;
@@ -209,7 +220,10 @@ ImageSize? _parseWebpSize(List<int> head) {
     return ImageSize(width, height);
   }
   if (chunk == 'VP8 ' && head.length >= 30) {
-    return ImageSize(head[26] | (head[27] << 8), head[28] | (head[29] << 8));
+    return ImageSize(
+      (head[26] | (head[27] << 8)) & _webpVp8DimensionMask,
+      (head[28] | (head[29] << 8)) & _webpVp8DimensionMask,
+    );
   }
   if (chunk == 'VP8L' && head.length >= 25 && head[20] == 0x2F) {
     final width = 1 + (head[21] | ((head[22] & 0x3F) << 8));
@@ -245,7 +259,7 @@ int _signedLittleEndian(List<int> bytes, int offset, int length) {
   return (value & signBit) == 0 ? value : value - (signBit << 1);
 }
 
-/// Read a bounded header so large EXIF segments do not force a full decode.
+/// Read dimensions and the orientation stored in PNG or WebP metadata.
 Future<ImageSize> readImageSize(File file) async {
   if (!await file.exists()) {
     throw FileSystemException('图片文件不存在', file.path);
@@ -258,5 +272,8 @@ Future<ImageSize> readImageSize(File file) async {
   if (size == null || size.width <= 0 || size.height <= 0) {
     throw FormatException('无法识别图片尺寸: ${file.path}');
   }
-  return size;
+  final orientation = await readImageOrientation(file);
+  return orientation.swapsDimensions
+      ? ImageSize(size.height, size.width)
+      : size;
 }

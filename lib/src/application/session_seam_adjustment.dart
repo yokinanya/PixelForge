@@ -30,6 +30,7 @@ extension SessionSeamAdjustment on SessionController {
     seam.manual = true;
     seam.manualTopCut = topCut;
     seam.manualBottomCut = bottomCut;
+    _invalidatePreview('接缝设置已更改');
     _notifyStateChanged();
     unawaited(refreshPreview());
     return true;
@@ -51,6 +52,7 @@ extension SessionSeamAdjustment on SessionController {
     seam.manual = false;
     seam.manualTopCut = null;
     seam.manualBottomCut = null;
+    _invalidatePreview('正在重新分析接缝');
     _notifyStateChanged();
     unawaited(_reanalyzeAndRefresh(pairIndex));
   }
