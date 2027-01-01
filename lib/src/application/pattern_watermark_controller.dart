@@ -20,7 +20,11 @@ typedef PatternPlacementAnalyzer =
     });
 
 typedef PatternColorAnalyzer =
-    Future<int> Function(String path, {required double x, required double y});
+    Future<({int autoColor, int glowColor})> Function(
+      String path, {
+      required double x,
+      required double y,
+    });
 
 class PatternWatermarkController extends ChangeNotifier {
   PatternWatermarkController({
@@ -92,11 +96,11 @@ class PatternWatermarkController extends ChangeNotifier {
     required PatternPlacementStrategy strategy,
   }) => analyzePatternPlacementFromFile(path, strategy: strategy);
 
-  static Future<int> _defaultColorAnalyzer(
+  static Future<({int autoColor, int glowColor})> _defaultColorAnalyzer(
     String path, {
     required double x,
     required double y,
-  }) => analyzePatternColorFromFile(path, x: x, y: y);
+  }) => analyzePatternColorsFromFile(path, x: x, y: y);
 
   Future<void> importImages(List<String> sourcePaths, {bool append = false}) async {
     if (sourcePaths.isEmpty) return;
@@ -332,7 +336,7 @@ class PatternWatermarkController extends ChangeNotifier {
     final index = _activeIndex;
     final jobId = current.id;
     try {
-      final color = await _colorAnalyzer(
+      final colors = await _colorAnalyzer(
         current.path,
         x: current.effectiveX,
         y: current.effectiveY,
@@ -340,7 +344,10 @@ class PatternWatermarkController extends ChangeNotifier {
       if (index < _jobs.length && _jobs[index].id == jobId) {
         _jobs = List<PatternWatermarkJob>.of(_jobs)
           ..[index] = _jobs[index].copyWith(
-            placement: _jobs[index].placement.copyWith(autoColor: color),
+            placement: _jobs[index].placement.copyWith(
+              autoColor: colors.autoColor,
+              glowColor: colors.glowColor,
+            ),
           );
         notifyListeners();
       }

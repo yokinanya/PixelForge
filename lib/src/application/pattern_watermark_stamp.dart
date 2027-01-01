@@ -125,12 +125,60 @@ void paintPatternWatermark({
     customStampImage.height.toDouble(),
   );
 
+  if (settings.colorMode == PatternColorMode.glow) {
+    final glowColor = Color(placement.glowColor);
+    final glowUnit = math.max(frame.shortestSide, 24.0);
+    final glowBounds = frame.inflate(glowUnit * 0.45);
+    canvas.saveLayer(
+      glowBounds,
+      Paint()..color = Color.fromRGBO(255, 255, 255, opacity),
+    );
+    // Wide adaptive pastel glow
+    canvas.saveLayer(
+      glowBounds,
+      Paint()
+        ..imageFilter = ui.ImageFilter.blur(
+          sigmaX: glowUnit * 0.065,
+          sigmaY: glowUnit * 0.065,
+        ),
+    );
+    final widePaint = Paint()
+      ..filterQuality = FilterQuality.high
+      ..colorFilter = ColorFilter.mode(glowColor, BlendMode.srcIn);
+    canvas.drawImageRect(customStampImage, src, frame, widePaint);
+    canvas.drawImageRect(customStampImage, src, frame, widePaint);
+    canvas.restore();
+    // Tight luminous halo
+    canvas.saveLayer(
+      glowBounds,
+      Paint()
+        ..imageFilter = ui.ImageFilter.blur(
+          sigmaX: glowUnit * 0.022,
+          sigmaY: glowUnit * 0.022,
+        ),
+    );
+    canvas.drawImageRect(customStampImage, src, frame, widePaint);
+    canvas.restore();
+    // Crisp pure-white foreground
+    canvas.drawImageRect(
+      customStampImage,
+      src,
+      frame,
+      Paint()
+        ..filterQuality = FilterQuality.high
+        ..colorFilter = const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+    );
+    canvas.restore();
+    return;
+  }
+
   final paint = Paint()
     ..filterQuality = FilterQuality.high
     ..color = Color.fromRGBO(255, 255, 255, opacity);
 
   switch (settings.colorMode) {
     case PatternColorMode.original:
+    case PatternColorMode.glow:
       break;
     case PatternColorMode.auto:
       paint.colorFilter = ColorFilter.mode(
@@ -184,9 +232,9 @@ void _paintTextMarker({
   final color = switch (settings.colorMode) {
     PatternColorMode.original || PatternColorMode.auto =>
       Color(placement.autoColor),
+    PatternColorMode.glow || PatternColorMode.difference => Colors.white,
     PatternColorMode.light => const Color(patternLightColor),
     PatternColorMode.dark => const Color(patternDarkColor),
-    PatternColorMode.difference => Colors.white,
   };
   final margin = shortSide * _stampMarginRatio;
   final maxWidth = math.max(1.0, canvasSize.width - margin * 2);
@@ -195,7 +243,9 @@ void _paintTextMarker({
     text: TextSpan(
       text: value,
       style: TextStyle(
-        color: color.withValues(alpha: opacity),
+        color: settings.colorMode == PatternColorMode.glow
+            ? Colors.white
+            : color.withValues(alpha: opacity),
         fontSize: fontSize,
         fontWeight: weight,
         letterSpacing: fontSize * 0.06,
@@ -216,7 +266,57 @@ void _paintTextMarker({
   final cy = (canvasSize.height * yRatio).clamp(minCy, maxCy).toDouble();
   final topLeft = Offset(cx - halfW, cy - halfH);
 
-  if (settings.colorMode == PatternColorMode.difference) {
+  if (settings.colorMode == PatternColorMode.glow) {
+    final glowColor = Color(placement.glowColor);
+    final glowBounds = Rect.fromLTWH(
+      topLeft.dx - fontSize * 1.2,
+      topLeft.dy - fontSize * 1.2,
+      painter.width + fontSize * 2.4,
+      painter.height + fontSize * 2.4,
+    );
+    final glowPainter = TextPainter(
+      text: TextSpan(
+        text: value,
+        style: TextStyle(
+          color: glowColor,
+          fontSize: fontSize,
+          fontWeight: weight,
+          letterSpacing: fontSize * 0.06,
+          height: 1.28,
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: maxWidth);
+
+    canvas.saveLayer(
+      glowBounds,
+      Paint()..color = Color.fromRGBO(255, 255, 255, opacity),
+    );
+    canvas.saveLayer(
+      glowBounds,
+      Paint()
+        ..imageFilter = ui.ImageFilter.blur(
+          sigmaX: fontSize * 0.24,
+          sigmaY: fontSize * 0.24,
+        ),
+    );
+    glowPainter.paint(canvas, topLeft);
+    glowPainter.paint(canvas, topLeft);
+    canvas.restore();
+    canvas.saveLayer(
+      glowBounds,
+      Paint()
+        ..imageFilter = ui.ImageFilter.blur(
+          sigmaX: fontSize * 0.08,
+          sigmaY: fontSize * 0.08,
+        ),
+    );
+    glowPainter.paint(canvas, topLeft);
+    canvas.restore();
+    painter.paint(canvas, topLeft);
+    canvas.restore();
+  } else if (settings.colorMode == PatternColorMode.difference) {
     canvas.saveLayer(
       Rect.fromLTWH(
         topLeft.dx - 4,

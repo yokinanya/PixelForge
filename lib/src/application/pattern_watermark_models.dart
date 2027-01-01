@@ -13,6 +13,7 @@ const defaultPatternOpacity = 0.42;
 
 const patternLightColor = 0xFFF8FAFC;
 const patternDarkColor = 0xFF111827;
+const patternDefaultGlowColor = 0xFF5FB0FF;
 
 enum PatternMarkerKind {
   stamp('图案'),
@@ -36,6 +37,7 @@ enum PatternPlacementStrategy {
 enum PatternColorMode {
   original('原色'),
   auto('自动深浅'),
+  glow('柔光'),
   light('浅色'),
   dark('深色'),
   difference('反色');
@@ -100,24 +102,32 @@ class PatternPlacement {
     required this.x,
     required this.y,
     required this.autoColor,
+    this.glowColor = patternDefaultGlowColor,
   });
 
   static const fallback = PatternPlacement(
     x: 0.68,
     y: 0.68,
     autoColor: patternLightColor,
+    glowColor: patternDefaultGlowColor,
   );
 
   final double x;
   final double y;
   final int autoColor;
+  final int glowColor;
 
-  PatternPlacement copyWith({double? x, double? y, int? autoColor}) =>
-      PatternPlacement(
-        x: x ?? this.x,
-        y: y ?? this.y,
-        autoColor: autoColor ?? this.autoColor,
-      );
+  PatternPlacement copyWith({
+    double? x,
+    double? y,
+    int? autoColor,
+    int? glowColor,
+  }) => PatternPlacement(
+    x: x ?? this.x,
+    y: y ?? this.y,
+    autoColor: autoColor ?? this.autoColor,
+    glowColor: glowColor ?? this.glowColor,
+  );
 }
 
 class PatternOverride {

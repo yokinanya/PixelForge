@@ -92,6 +92,26 @@ void main() {
         patternDarkColor,
       );
     });
+
+    test('choosePatternGlowColor extracts artwork hue and falls back to ice blue', () {
+      // Pure white image -> ice blue fallback
+      final white = Uint8List(32 * 32 * 4)..fillRange(0, 32 * 32 * 4, 255);
+      expect(
+        choosePatternGlowColor(white, 32, 32, x: 0.5, y: 0.5),
+        patternDefaultGlowColor,
+      );
+
+      // Soft pink artwork -> warm pink/red glow (R > B, R > G)
+      final pink = Uint8List(32 * 32 * 4);
+      for (var i = 0; i < pink.length; i += 4) {
+        pink[i] = 250;
+        pink[i + 1] = 150;
+        pink[i + 2] = 180;
+        pink[i + 3] = 255;
+      }
+      final pinkGlow = Color(choosePatternGlowColor(pink, 32, 32, x: 0.5, y: 0.5));
+      expect(pinkGlow.r, greaterThan(pinkGlow.g));
+    });
   });
 
   group('Custom PNG stamp validation', () {
@@ -141,8 +161,10 @@ void main() {
                 y: strategy == PatternPlacementStrategy.center ? 0.5 : 0.62,
                 autoColor: patternDarkColor,
               ),
-          colorAnalyzer: (path, {required x, required y}) async =>
-              patternLightColor,
+          colorAnalyzer: (path, {required x, required y}) async => (
+            autoColor: patternLightColor,
+            glowColor: 0xFFFF8BB3,
+          ),
         );
         try {
           await controller.importImages([img1.path, img2.path]);

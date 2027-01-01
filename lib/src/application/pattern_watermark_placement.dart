@@ -46,21 +46,31 @@ Future<PatternPlacement> analyzePatternPlacementFromFile(
   );
 }
 
-/// Samples the luminance at a normalized (x, y) position on an image file.
-Future<int> analyzePatternColorFromFile(
+/// Samples both luminance auto-color and adaptive pastel glow color at (x, y).
+Future<({int autoColor, int glowColor})> analyzePatternColorsFromFile(
   String sourcePath, {
   required double x,
   required double y,
   PatternFootprint footprint = const PatternFootprint(),
 }) async {
   final sample = await _decodeAnalysisRgba(sourcePath);
-  return choosePatternColor(
-    sample.rgba,
-    sample.width,
-    sample.height,
-    x: x,
-    y: y,
-    footprint: footprint,
+  return (
+    autoColor: choosePatternColor(
+      sample.rgba,
+      sample.width,
+      sample.height,
+      x: x,
+      y: y,
+      footprint: footprint,
+    ),
+    glowColor: choosePatternGlowColor(
+      sample.rgba,
+      sample.width,
+      sample.height,
+      x: x,
+      y: y,
+      footprint: footprint,
+    ),
   );
 }
 
@@ -87,6 +97,14 @@ PatternPlacement choosePatternPlacement(
       autoColor: avgLuma < _darkThreshold
           ? patternLightColor
           : patternDarkColor,
+      glowColor: choosePatternGlowColor(
+        rgba,
+        width,
+        height,
+        x: 0.5,
+        y: 0.5,
+        footprint: footprint,
+      ),
     );
   }
 
@@ -112,6 +130,14 @@ PatternPlacement choosePatternPlacement(
       autoColor: best.luma < _darkThreshold
           ? patternLightColor
           : patternDarkColor,
+      glowColor: choosePatternGlowColor(
+        rgba,
+        width,
+        height,
+        x: best.x,
+        y: best.y,
+        footprint: footprint,
+      ),
     );
   }
 
@@ -170,6 +196,14 @@ PatternPlacement choosePatternPlacement(
     autoColor: best.luma < _darkThreshold
         ? patternLightColor
         : patternDarkColor,
+    glowColor: choosePatternGlowColor(
+      rgba,
+      width,
+      height,
+      x: best.x,
+      y: best.y,
+      footprint: footprint,
+    ),
   );
 }
 
@@ -189,6 +223,126 @@ int choosePatternColor(
   final region = _regionFor(width, height, x, y, footprint);
   final average = integral.average(region);
   return average < _darkThreshold ? patternLightColor : patternDarkColor;
+}
+
+/// Extracts a harmonious outer-glow hue from the surrounding artwork around (x, y).
+/// Falls back to ice-blue (#5FB0FF) on purely grayscale/white images so white
+/// foreground strokes remain crisp and luminous.
+int choosePatternGlowColor(
+  Uint8List rgba,
+  int width,
+  int height, {
+  required double x,
+  required double y,
+  PatternFootprint footprint = const PatternFootprint(),
+}) {
+  if (width <= 0 || height <= 0 || rgba.length < width * height * 4) {
+    return patternDefaultGlowColor;
+  }
+  final expanded = PatternFootprint(
+    widthRatio: math.max(footprint.widthRatio * 1.5, 0.36),
+    heightRatio: math.max(footprint.heightRatio * 1.5, 0.36),
+  );
+  final localRegion = _regionFor(width, height, x, y, expanded);
+  final localHue = _sampleDominantHue(rgba, width, localRegion);
+  final hue = localHue ??
+      _sampleDominantHue(rgba, width, (
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+      ));
+  if (hue == null) return patternDefaultGlowColor;
+
+  // Slightly richer/deeper glow on bright backgrounds so pure white lettering pops.
+  final luma = _averageRegionLuma(rgba, width, localRegion);
+  final isBright = luma >= _darkThreshold;
+  final saturation = isBright ? 0.68 : 0.62;
+  final value = isBright ? 0.88 : 0.96;
+  return _hsvToArgb(hue, saturation, value);
+}
+
+double? _sampleDominantHue(
+  Uint8List rgba,
+  int width,
+  ({int left, int top, int right, int bottom}) region,
+) {
+  var sinSum = 0.0;
+  var cosSum = 0.0;
+  var weightSum = 0.0;
+  for (var y = region.top; y < region.bottom; y++) {
+    for (var x = region.left; x < region.right; x++) {
+      final i = (y * width + x) * 4;
+      final a = rgba[i + 3] / 255.0;
+      if (a < 0.2) continue;
+      final r = rgba[i] / 255.0;
+      final g = rgba[i + 1] / 255.0;
+      final b = rgba[i + 2] / 255.0;
+      final maxC = math.max(r, math.max(g, b));
+      final minC = math.min(r, math.min(g, b));
+      final delta = maxC - minC;
+      final sat = maxC > 1e-6 ? delta / maxC : 0.0;
+      if (sat < 0.12 || maxC < 0.12) continue;
+      double hueDeg;
+      if (delta < 1e-6) {
+        hueDeg = 0;
+      } else if (maxC == r) {
+        hueDeg = 60.0 * (((g - b) / delta) % 6.0);
+      } else if (maxC == g) {
+        hueDeg = 60.0 * (((b - r) / delta) + 2.0);
+      } else {
+        hueDeg = 60.0 * (((r - g) / delta) + 4.0);
+      }
+      if (hueDeg < 0) hueDeg += 360.0;
+      final rad = hueDeg * math.pi / 180.0;
+      final weight = sat * a * (0.4 + 0.6 * maxC);
+      sinSum += math.sin(rad) * weight;
+      cosSum += math.cos(rad) * weight;
+      weightSum += weight;
+    }
+  }
+  if (weightSum < 1.5) return null;
+  var angle = math.atan2(sinSum, cosSum) * 180.0 / math.pi;
+  if (angle < 0) angle += 360.0;
+  return angle;
+}
+
+double _averageRegionLuma(
+  Uint8List rgba,
+  int width,
+  ({int left, int top, int right, int bottom}) region,
+) {
+  var sum = 0.0;
+  var count = 0;
+  for (var y = region.top; y < region.bottom; y++) {
+    for (var x = region.left; x < region.right; x++) {
+      final i = (y * width + x) * 4;
+      final a = rgba[i + 3] / 255.0;
+      final luma =
+          rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114;
+      sum += luma * a + 255.0 * (1.0 - a);
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : 255.0;
+}
+
+int _hsvToArgb(double hue, double saturation, double value) {
+  final c = value * saturation;
+  final x = c * (1.0 - (((hue / 60.0) % 2.0) - 1.0).abs());
+  final m = value - c;
+  final (double r1, double g1, double b1) = switch (hue) {
+    < 60 => (c, x, 0.0),
+    < 120 => (x, c, 0.0),
+    < 180 => (0.0, c, x),
+    < 240 => (0.0, x, c),
+    < 300 => (x, 0.0, c),
+    _ => (c, 0.0, x),
+  };
+  final r = ((r1 + m) * 255.0).round().clamp(0, 255);
+  final g = ((g1 + m) * 255.0).round().clamp(0, 255);
+  final b = ((b1 + m) * 255.0).round().clamp(0, 255);
+  return 0xFF000000 | (r << 16) | (g << 8) | b;
 }
 
 ({Float64List mask, double centroidX, double centroidY, double maxSaliency})

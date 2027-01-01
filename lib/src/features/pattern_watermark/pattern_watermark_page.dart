@@ -588,6 +588,7 @@ class _CollapsibleBottomWorkspace extends StatelessWidget {
     final modes = settings.markerKind == PatternMarkerKind.text
         ? const [
             PatternColorMode.auto,
+            PatternColorMode.glow,
             PatternColorMode.light,
             PatternColorMode.dark,
             PatternColorMode.difference,
